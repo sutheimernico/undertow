@@ -1,0 +1,352 @@
+//! Differential campaign: undertow against DuckDB.
+//!
+//! `difftest [--cases N] [--seed S] [--jobs J]` runs random cases. Each case is checked after every transaction:
+//! the incremental view, the same view without the optimiser, and a fresh evaluation must all equal DuckDB's answer.
+//! Failures are shrunk and written to `crates/difftest/regressions/`, which every run replays first.
+
+mod choices;
+mod generate;
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
+
+use choices::{Choices, shrink};
+use generate::Case;
+use serde_json::{Value as Json, json};
+use undertow::{Datum, Engine, Type};
+
+/// Command line switches without a value.
+fn flag(name: &str) -> bool {
+    std::env::args().any(|a| a == name)
+}
+
+const REGRESSIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/regressions");
+
+struct Oracle {
+    _child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+
+impl Oracle {
+    fn start() -> Self {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let python = std::env::var("ORACLE_PYTHON").unwrap_or(format!("{root}/.tools/duck/bin/python"));
+        let mut child = Command::new(python)
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/oracle.py"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("DuckDB oracle starts; run scripts/setup-oracle.sh once");
+        let input = child.stdin.take().expect("piped");
+        let output = BufReader::new(child.stdout.take().expect("piped"));
+        Oracle { _child: child, input, output }
+    }
+
+    /// Results after setup and after every step, or DuckDB's error.
+    fn run(&mut self, case: &Case) -> Result<Vec<Vec<Vec<Json>>>, String> {
+        let setup: Vec<&String> = case.setup.iter().chain(&case.views).collect();
+        let request = json!({"setup": setup, "steps": case.steps, "query": case.query});
+        writeln!(self.input, "{request}").expect("oracle accepts input");
+        let mut line = String::new();
+        self.output.read_line(&mut line).expect("oracle answers");
+        let mut reply: Json = serde_json::from_str(&line).expect("oracle speaks JSON");
+        if let Some(error) = reply["error"].as_str() {
+            return Err(error.to_string());
+        }
+        Ok(serde_json::from_value(reply["results"].take()).expect("rows of cells"))
+    }
+}
+
+type Cells = Vec<Vec<Json>>;
+
+fn cells(rows: Vec<Vec<undertow::Value>>, types: &[Type]) -> Cells {
+    let cell = |(value, ty): (&undertow::Value, &Type)| match value {
+        Datum::Null => Json::Null,
+        Datum::Double(d) => json!(d),
+        v => Json::String(v.display(*ty)),
+    };
+    rows.iter().map(|row| row.iter().zip(types).map(cell).collect()).collect()
+}
+
+fn same(a: &Json, b: &Json) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(a), Some(b)) => a == b || (a - b).abs() <= 1e-12 * a.abs().max(b.abs()),
+        _ => a == b,
+    }
+}
+
+/// Compares as sequences or as multisets. Doubles get a relative tolerance of 1e-12.
+fn equal(mut a: Cells, mut b: Cells, ordered: bool) -> bool {
+    if !ordered {
+        // Round for sorting only, so that values within tolerance line up.
+        let key = |row: &Vec<Json>| {
+            row.iter().map(|c| c.as_f64().map_or(c.to_string(), |d| format!("{d:.6e}"))).collect::<Vec<_>>()
+        };
+        a.sort_by_key(key);
+        b.sort_by_key(key);
+    }
+    a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q)))
+}
+
+fn render(rows: &Cells) -> String {
+    let mut lines: Vec<String> = rows.iter().take(12).map(|r| Json::Array(r.clone()).to_string()).collect();
+    lines.sort();
+    format!("{} rows {}", rows.len(), lines.join(" "))
+}
+
+enum Verdict {
+    Pass {
+        steps: usize,
+        filled: usize,
+    },
+    /// DuckDB rejects the generated query.
+    Skip(String),
+    Fail(String),
+}
+
+fn load(case: &Case, mut db: Engine) -> undertow::Result<Engine> {
+    for sql in &case.setup {
+        // DuckDB checks unique keys too eagerly inside a transaction, so only undertow gets the constraint.
+        let sql = if sql.starts_with("CREATE TABLE")
+            && case.query.len() % 2 == 0
+            && sql.contains("(c0 BIGINT, ")
+            && keyed(case, sql)
+        {
+            sql.replace("c0 BIGINT", "c0 BIGINT PRIMARY KEY")
+        } else {
+            sql.clone()
+        };
+        db.execute(&sql)?;
+    }
+    for sql in &case.views {
+        db.execute(sql)?;
+    }
+    db.execute(&format!("CREATE VIEW q AS {}", case.query))?;
+    Ok(db)
+}
+
+/// Whether the first column of a table counts 0, 1, 2, … in all inserts, which is how the generator fills keys.
+fn keyed(case: &Case, create: &str) -> bool {
+    let name = create.split_whitespace().nth(2).unwrap_or_default();
+    let prefix = format!("INSERT INTO {name} VALUES ");
+    let mut next = 0;
+    let scripts = case.setup.iter().chain(case.steps.iter().flatten());
+    for sql in scripts.filter_map(|s| s.strip_prefix(&prefix)) {
+        for row in sql.trim_start_matches('(').split("), (") {
+            if !row.starts_with(&format!("{next},")) {
+                return false;
+            }
+            next += 1;
+        }
+    }
+    let update = format!("UPDATE {name} SET c0 ");
+    next > 0 && !case.steps.iter().flatten().any(|s| s.starts_with(&update))
+}
+
+fn check(case: &Case, oracle: &mut Oracle) -> Verdict {
+    let expected = match oracle.run(case) {
+        Ok(results) => results,
+        Err(e) => return Verdict::Skip(e),
+    };
+    let (mut db, mut plain) = match (load(case, Engine::new()), load(case, Engine::without_optimiser())) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(e), _) | (_, Err(e)) => return Verdict::Fail(format!("undertow rejects the case: {e}")),
+    };
+    for (i, want) in expected.iter().enumerate() {
+        if i > 0 {
+            let script = format!("BEGIN; {}; COMMIT", case.steps[i - 1].join("; "));
+            for engine in [&mut db, &mut plain] {
+                if let Err(e) = engine.execute(&script) {
+                    return Verdict::Fail(format!("step {i}: undertow fails: {e}"));
+                }
+            }
+        }
+        let read = |db: &Engine| {
+            let view = db.view("q").expect("created above");
+            let types: Vec<Type> = view.fields().iter().map(|f| f.ty).collect();
+            (cells(view.rows(), &types), view.len(), types)
+        };
+        let (incremental, len, types) = read(&db);
+        let fresh = match db.query(&case.query) {
+            Ok(rows) => cells(rows, &types),
+            Err(e) => return Verdict::Fail(format!("step {i}: fresh evaluation fails: {e}")),
+        };
+        if len != incremental.len() {
+            return Verdict::Fail(format!("step {i}: row counter says {len}, view has {}", incremental.len()));
+        }
+        for (name, got) in [("incremental", incremental), ("unoptimised", read(&plain).0), ("fresh", fresh)] {
+            if !equal(got.clone(), want.clone(), case.ordered) {
+                return Verdict::Fail(format!(
+                    "step {i}: {name} differs\n  DuckDB   {}\n  undertow {}",
+                    render(want),
+                    render(&got)
+                ));
+            }
+        }
+    }
+    // Deleting everything must empty all operator state (a leak would never show in results).
+    let tables: Vec<String> = db.tables().map(|(_, t)| format!("DELETE FROM {}", t.name)).collect();
+    if let Err(e) = db.execute(&format!("BEGIN; {}; COMMIT", tables.join("; "))) {
+        return Verdict::Fail(format!("final delete fails: {e}"));
+    }
+    let fed_by_tables_only = !case.query.contains("COUNT")
+        && !case.query.contains("SUM")
+        && !case.query.contains("AVG")
+        && !case.query.contains("MIN")
+        && !case.query.contains("MAX")
+        && case.views.is_empty();
+    if fed_by_tables_only
+        && let Some(node) = db.view("q").and_then(|v| v.flow.nodes.iter().find(|n| n.op.state_size().0 > 0))
+    {
+        return Verdict::Fail(format!("operator `{}` keeps state after all rows are gone", node.label));
+    }
+    Verdict::Pass { steps: expected.len(), filled: expected.iter().filter(|rows| !rows.is_empty()).count() }
+}
+
+/// A panic in the engine is a failure like any other and must be shrinkable.
+fn check_safely(case: &Case, oracle: &mut Oracle) -> Verdict {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(case, oracle)))
+        .unwrap_or_else(|_| Verdict::Fail("undertow panics".into()))
+}
+
+fn describe(case: &Case) -> String {
+    let mut out = String::new();
+    for sql in case.setup.iter().chain(&case.views) {
+        out += &format!("{sql};\n");
+    }
+    out += &format!("-- query\n{};\n", case.query);
+    for (i, step) in case.steps.iter().enumerate() {
+        out += &format!("-- step {}\n{};\n", i + 1, step.join(";\n"));
+    }
+    out
+}
+
+fn arg(name: &str, default: u64) -> u64 {
+    let args: Vec<String> = std::env::args().collect();
+    let value = args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
+    value.map_or(default, |v| v.parse().expect("a number"))
+}
+
+fn regressions() -> Vec<(String, Vec<u32>)> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(REGRESSIONS).into_iter().flatten().flatten() {
+        let text = std::fs::read_to_string(entry.path()).expect("readable regression");
+        // First line: the choices. The rest is the case as SQL, for people.
+        let line = text.lines().next().unwrap_or_default().trim_start_matches("-- choices ");
+        let choices = line.split(' ').map(|n| n.parse().expect("choices are numbers")).collect();
+        out.push((entry.file_name().to_string_lossy().into_owned(), choices));
+    }
+    out.sort();
+    out
+}
+
+fn main() {
+    let (cases, first, jobs) = (arg("--cases", 2000), arg("--seed", 1), arg("--jobs", 4));
+    let stop_after = arg("--stop-after", 5);
+    if flag("--show") {
+        for i in 0..cases {
+            println!(
+                "{}",
+                describe(&generate::case(&mut Choices::random(first.wrapping_mul(1_000_003).wrapping_add(i))))
+            );
+        }
+        return;
+    }
+    // Shrinking runs into the same panic hundreds of times; one line per final failure is enough.
+    std::panic::set_hook(Box::new(|_| {}));
+    let mut failed = false;
+    let mut oracle = Oracle::start();
+    let known = regressions();
+    for (name, choices) in &known {
+        let case = generate::case(&mut Choices::replay(choices.clone()));
+        if let Verdict::Fail(why) = check_safely(&case, &mut oracle) {
+            println!("REGRESSION {name}: {why}\n{}", describe(&case));
+            failed = true;
+        }
+    }
+    println!("{} known regressions replayed", known.len());
+
+    let started = Instant::now();
+    let (next, passed, skipped, checks) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
+    let nonempty = AtomicU64::new(0);
+    let stop = AtomicBool::new(failed);
+    let reasons: Mutex<std::collections::BTreeMap<String, u64>> = Mutex::default();
+    let failures: Mutex<Vec<String>> = Mutex::default();
+    std::thread::scope(|scope| {
+        for _ in 0..jobs {
+            scope.spawn(|| {
+                let mut oracle = Oracle::start();
+                while !stop.load(Ordering::Relaxed) {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= cases {
+                        break;
+                    }
+                    let seed = first.wrapping_mul(1_000_003).wrapping_add(i);
+                    let mut choices = Choices::random(seed);
+                    let case = generate::case(&mut choices);
+                    match check_safely(&case, &mut oracle) {
+                        Verdict::Pass { steps, filled } => {
+                            nonempty.fetch_add(filled as u64, Ordering::Relaxed);
+                            passed.fetch_add(1, Ordering::Relaxed);
+                            checks.fetch_add(steps as u64, Ordering::Relaxed);
+                        }
+                        Verdict::Skip(why) => {
+                            skipped.fetch_add(1, Ordering::Relaxed);
+                            let short: String = why.chars().take(70).collect();
+                            *reasons.lock().expect("no poison").entry(short).or_default() += 1;
+                        }
+                        Verdict::Fail(_) => {
+                            let minimal = shrink(choices.used(), 1500, |c| {
+                                let mut choices = Choices::replay(c.to_vec());
+                                let case = generate::case(&mut choices);
+                                matches!(check_safely(&case, &mut oracle), Verdict::Fail(_)).then(|| choices.used())
+                            });
+                            let case = generate::case(&mut Choices::replay(minimal.clone()));
+                            let Verdict::Fail(why) = check_safely(&case, &mut oracle) else { continue };
+                            let numbers: Vec<String> = minimal.iter().map(u32::to_string).collect();
+                            let text = format!(
+                                "-- choices {}\n-- {}\n{}",
+                                numbers.join(" "),
+                                why.replace('\n', "\n-- "),
+                                describe(&case)
+                            );
+                            println!("failure after {i} cases");
+                            if !flag("--no-save") {
+                                std::fs::create_dir_all(REGRESSIONS).expect("directory");
+                                std::fs::write(format!("{REGRESSIONS}/seed-{seed}.sql"), &text).expect("writable");
+                            }
+                            let mut failures = failures.lock().expect("no poison");
+                            failures.push(text);
+                            if failures.len() as u64 >= stop_after {
+                                stop.store(true, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().expect("no poison");
+    for text in &failures {
+        println!("FAILURE\n{text}");
+    }
+    for (why, n) in reasons.into_inner().expect("no poison") {
+        println!("skipped {n}: {why}");
+    }
+    println!(
+        "seed {first}: {} cases passed ({} states compared, {} of them non-empty, 3 evaluations each), {} skipped by DuckDB, {} failed, {:.0} s",
+        passed.load(Ordering::Relaxed),
+        checks.load(Ordering::Relaxed),
+        nonempty.load(Ordering::Relaxed),
+        skipped.load(Ordering::Relaxed),
+        failures.len(),
+        started.elapsed().as_secs_f64()
+    );
+    if failed || !failures.is_empty() {
+        std::process::exit(1);
+    }
+}

@@ -985,7 +985,10 @@ impl<'c> Binder<'c> {
                 Type::Decimal { scale, .. } if func == AggFunc::Sum => Type::Decimal { precision: 38, scale },
                 Type::Int | Type::Decimal { .. } | Type::Unknown => Type::Double,
                 _ => {
-                    return Err(Error::bind(format!("{}() needs numbers, not {}", name.name, arg_ty.name()), name.span));
+                    return Err(Error::bind(
+                        format!("{}() needs numbers, not {}", name.name, arg_ty.name()),
+                        name.span,
+                    ));
                 }
             },
         };
