@@ -77,7 +77,7 @@ pub fn case(c: &mut Choices) -> Case {
         g.tables.push(Table { name: format!("t{t}"), columns, keyed, next: 0 });
     }
     for t in 0..g.tables.len() {
-        let rows = g.c.below(12);
+        let rows = if g.c.chance(8) { 0 } else { 3 + g.c.below(12) };
         if rows > 0 {
             setup.push(g.insert(t, rows));
         }
@@ -148,16 +148,21 @@ impl Generator<'_> {
             self.tables[t].columns.iter().enumerate().map(|(i, ty)| (format!("c{i}"), *ty)).collect();
         let name = self.tables[t].name.clone();
         let first = usize::from(self.tables[t].keyed);
-        match self.c.below(10) {
-            0..4 => {
+        match self.c.below(24) {
+            0..11 => {
                 let rows = 1 + self.c.below(4);
                 self.insert(t, rows)
             }
-            4..7 => {
-                let filter = self.filter(&columns);
+            11..17 => {
+                // Mostly by key: a broad condition empties the table and later transactions test nothing.
+                let filter = if self.c.chance(75) {
+                    format!("c0 = {}", self.key_literal(&columns))
+                } else {
+                    self.filter(&columns)
+                };
                 format!("DELETE FROM {name} WHERE {filter}")
             }
-            7..9 => {
+            17..23 => {
                 let i = first + self.c.below(columns.len() - first);
                 let value =
                     if self.c.chance(40) { self.expr(columns[i].1, &columns, 1) } else { self.value(columns[i].1) };
@@ -253,6 +258,20 @@ impl Generator<'_> {
         if ty == Ty::Decimal { format!("CAST({e} AS DECIMAL(18,2))") } else { format!("({e})") }
     }
 
+    /// Two sides of a comparison: usually a column first, and never the same text twice (`c1 < c1` tests nothing).
+    fn sides(&mut self, ty: Ty, columns: &[Column], depth: usize) -> (String, String) {
+        let left = self.operand(ty, columns, depth);
+        let right = if self.c.chance(45) { self.literal(ty) } else { self.expr(ty, columns, depth) };
+        if left == right { (left, self.literal(ty)) } else { (left, right) }
+    }
+
+    fn operand(&mut self, ty: Ty, columns: &[Column], depth: usize) -> String {
+        match self.column(ty, columns) {
+            Some(c) if self.c.chance(75) => c,
+            _ => self.expr(ty, columns, depth),
+        }
+    }
+
     fn condition(&mut self, columns: &[Column], depth: usize) -> String {
         let ty = match self.c.pick(columns).1 {
             Ty::Bool => Ty::Int,
@@ -266,33 +285,31 @@ impl Generator<'_> {
                 6 => return format!("({} OR {})", self.condition(columns, d), self.condition(columns, d)),
                 7 => return format!("(NOT {})", self.condition(columns, d)),
                 _ => {
-                    return format!(
-                        "({} IS NOT DISTINCT FROM {})",
-                        self.expr(ty, columns, d),
-                        self.expr(ty, columns, d)
-                    );
+                    let (a, b) = self.sides(ty, columns, d);
+                    return format!("({a} IS NOT DISTINCT FROM {b})");
                 }
             }
         }
         match self.c.below(7) {
             0..3 => {
                 let op = *self.c.pick(&["=", "<>", "<", "<=", ">", ">="]);
-                format!("({} {op} {})", self.expr(ty, columns, d), self.expr(ty, columns, d))
+                let (a, b) = self.sides(ty, columns, d);
+                format!("({a} {op} {b})")
             }
-            3 => format!("({} IS NULL)", self.expr(ty, columns, d)),
-            4 => format!("({} IS NOT NULL)", self.expr(ty, columns, d)),
+            3 => format!("({} IS NULL)", self.operand(ty, columns, d)),
+            4 => format!("({} IS NOT NULL)", self.operand(ty, columns, d)),
             5 => {
                 let not = if self.c.chance(30) { "NOT " } else { "" };
                 let items: Vec<String> = (0..1 + self.c.below(3)).map(|_| self.value(ty)).collect();
-                format!("({} {not}IN ({}))", self.expr(ty, columns, d), items.join(", "))
+                format!("({} {not}IN ({}))", self.operand(ty, columns, d), items.join(", "))
             }
             _ if ty == Ty::Text => {
                 let pattern = *self.c.pick(&["%", "a%", "%b", "_", "%_y%"]);
-                format!("({} LIKE '{pattern}')", self.expr(ty, columns, d))
+                format!("({} LIKE '{pattern}')", self.operand(ty, columns, d))
             }
             _ => format!(
                 "({} BETWEEN {} AND {})",
-                self.expr(ty, columns, d),
+                self.operand(ty, columns, d),
                 self.literal(ty),
                 self.expr(ty, columns, d)
             ),
@@ -363,8 +380,8 @@ impl Generator<'_> {
 
     fn where_clause(&mut self, columns: &[Column]) -> String {
         let mut parts = Vec::new();
-        for _ in 0..[0, 1, 1, 2][self.c.below(4)] {
-            parts.push(self.condition(columns, 2));
+        for _ in 0..[0, 0, 0, 1, 1, 2][self.c.below(6)] {
+            parts.push(self.condition(columns, 1));
         }
         if self.c.chance(12) {
             parts.push(self.subquery_condition(columns));
@@ -429,7 +446,7 @@ impl Generator<'_> {
                 let first = self.c.below(types.len());
                 let mut keys = vec![format!("{}{}", first + 1, self.direction())];
                 keys.extend((0..types.len()).filter(|i| *i != first).map(|i| (i + 1).to_string()));
-                let limit = self.c.below(6);
+                let limit = if self.c.chance(5) { 0 } else { 1 + self.c.below(6) };
                 let offset = if self.c.chance(30) { format!(" OFFSET {}", self.c.below(4)) } else { String::new() };
                 // Wrapped, so that it can be used anywhere a SELECT can.
                 (format!("SELECT * FROM ({inner} ORDER BY {} LIMIT {limit}{offset}) y", keys.join(", ")), types)

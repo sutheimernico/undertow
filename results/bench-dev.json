@@ -1,0 +1,445 @@
+{
+  "customer_rows": 500,
+  "data": "synthetic, TPC-H-style",
+  "duckdb_version": "2.0.1",
+  "lineitem_rows": 20000,
+  "load_average_at_start": "14.84 16.90 19.38 26/1528 11196",
+  "losing": [
+    {
+      "case": "raise every price by 1 %",
+      "incremental_ms": 144.563335,
+      "recompute_duckdb_1_thread_ms": 4.122033016756177,
+      "recompute_undertow_ms": 21.926332,
+      "view": "pricing"
+    },
+    {
+      "case": "rename one nation (4 % of all lines move)",
+      "incremental_ms": 1.578205,
+      "recompute_duckdb_1_thread_ms": 9.03198798187077,
+      "recompute_undertow_ms": 47.068893,
+      "view": "revenue_by_nation"
+    },
+    {
+      "case": "earliest day changes: every running total moves",
+      "incremental_ms": 0.7154400000000001,
+      "recompute_duckdb_1_thread_ms": 7.9186930088326335,
+      "recompute_undertow_ms": 5.146985,
+      "view": "running_total"
+    },
+    {
+      "case": "delete half of all lines",
+      "incremental_ms": 45.014456,
+      "recompute_duckdb_1_thread_ms": 9.03198798187077,
+      "recompute_undertow_ms": 22.580579,
+      "view": "revenue_by_nation"
+    }
+  ],
+  "orders_rows": 5000,
+  "rss_after_load_mb": 15.05859375,
+  "table_load_ms": 61.133082,
+  "tables_mb": 3.976496,
+  "views": [
+    {
+      "batches": [
+        {
+          "changes": 100,
+          "changes_per_s": 58952.288144635895,
+          "ms": 1.694443
+        },
+        {
+          "changes": 1000,
+          "changes_per_s": 50911.50170754631,
+          "ms": 19.639772
+        },
+        {
+          "changes": 10000,
+          "changes_per_s": 41014.083887787354,
+          "ms": 243.81599400000002
+        }
+      ],
+      "build_ms": 19.688766,
+      "by_kind": {
+        "delete_line": {
+          "max_us": 21.031,
+          "mean_us": 15.422199999999998,
+          "n": 10,
+          "p50_us": 14.572999999999999,
+          "p99_us": 21.031
+        },
+        "insert_line": {
+          "max_us": 72.213,
+          "mean_us": 22.322499999999998,
+          "n": 10,
+          "p50_us": 16.571,
+          "p99_us": 72.213
+        },
+        "move_order": {
+          "max_us": 20.15,
+          "mean_us": 13.603299999999999,
+          "n": 10,
+          "p50_us": 13.119,
+          "p99_us": 20.15
+        },
+        "update_price": {
+          "max_us": 59.088,
+          "mean_us": 27.3043,
+          "n": 10,
+          "p50_us": 24.36,
+          "p99_us": 59.088
+        }
+      },
+      "changes_per_s": 50856.74544800342,
+      "matches_duckdb": true,
+      "name": "pricing",
+      "recompute_duckdb_1_thread_ms": 4.122033016756177,
+      "recompute_duckdb_8_threads_ms": 5.70722296833992,
+      "recompute_undertow_ms": 22.69136,
+      "rows_touched_per_change": 9.55,
+      "rss_mb": 29.66796875,
+      "single_change": {
+        "max_us": 72.213,
+        "mean_us": 19.663075,
+        "n": 40,
+        "p50_us": 16.013,
+        "p99_us": 72.213
+      },
+      "state_mb": 0.0007,
+      "what": "one table, few groups"
+    },
+    {
+      "batches": [
+        {
+          "changes": 100,
+          "changes_per_s": 22363.920019465557,
+          "ms": 4.469467000000001
+        },
+        {
+          "changes": 1000,
+          "changes_per_s": 35779.04194674053,
+          "ms": 27.947307000000002
+        },
+        {
+          "changes": 10000,
+          "changes_per_s": 41948.592846827785,
+          "ms": 238.384514
+        }
+      ],
+      "build_ms": 37.189347999999995,
+      "by_kind": {
+        "delete_line": {
+          "max_us": 220.336,
+          "mean_us": 51.2552,
+          "n": 10,
+          "p50_us": 33.323,
+          "p99_us": 220.336
+        },
+        "insert_line": {
+          "max_us": 343.682,
+          "mean_us": 89.26310000000001,
+          "n": 10,
+          "p50_us": 47.058,
+          "p99_us": 343.682
+        },
+        "move_order": {
+          "max_us": 208.59,
+          "mean_us": 86.4478,
+          "n": 10,
+          "p50_us": 78.558,
+          "p99_us": 208.59
+        },
+        "update_price": {
+          "max_us": 140.858,
+          "mean_us": 76.99010000000001,
+          "n": 10,
+          "p50_us": 62.42,
+          "p99_us": 140.858
+        }
+      },
+      "changes_per_s": 13159.79078564609,
+      "matches_duckdb": true,
+      "name": "revenue_by_nation",
+      "recompute_duckdb_1_thread_ms": 9.03198798187077,
+      "recompute_duckdb_8_threads_ms": 16.87359402421862,
+      "recompute_undertow_ms": 44.056414000000004,
+      "rows_touched_per_change": 21.675,
+      "rss_mb": 45.66796875,
+      "single_change": {
+        "max_us": 343.682,
+        "mean_us": 75.98905000000002,
+        "n": 40,
+        "p50_us": 57.869,
+        "p99_us": 343.682
+      },
+      "state_mb": 5.56896,
+      "what": "4-way join, 25 groups"
+    },
+    {
+      "batches": [
+        {
+          "changes": 100,
+          "changes_per_s": 47173.52734861662,
+          "ms": 2.117475
+        },
+        {
+          "changes": 1000,
+          "changes_per_s": 53084.89601995992,
+          "ms": 18.835491
+        },
+        {
+          "changes": 10000,
+          "changes_per_s": 64224.35035030498,
+          "ms": 155.702063
+        }
+      ],
+      "build_ms": 11.732180999999999,
+      "by_kind": {
+        "delete_line": {
+          "max_us": 61.68000000000001,
+          "mean_us": 27.016200000000005,
+          "n": 10,
+          "p50_us": 24.544999999999998,
+          "p99_us": 61.68000000000001
+        },
+        "insert_line": {
+          "max_us": 86.911,
+          "mean_us": 34.0721,
+          "n": 10,
+          "p50_us": 28.518,
+          "p99_us": 86.911
+        },
+        "move_order": {
+          "max_us": 45.488,
+          "mean_us": 32.363099999999996,
+          "n": 10,
+          "p50_us": 30.554,
+          "p99_us": 45.488
+        },
+        "update_price": {
+          "max_us": 76.777,
+          "mean_us": 41.63199999999999,
+          "n": 10,
+          "p50_us": 37.458,
+          "p99_us": 76.777
+        }
+      },
+      "changes_per_s": 29611.33640402892,
+      "matches_duckdb": true,
+      "name": "top_orders",
+      "recompute_duckdb_1_thread_ms": 9.74780204705894,
+      "recompute_duckdb_8_threads_ms": 11.521620966959745,
+      "recompute_undertow_ms": 9.280729,
+      "rows_touched_per_change": 2.05,
+      "rss_mb": 46.66796875,
+      "single_change": {
+        "max_us": 86.911,
+        "mean_us": 33.77085,
+        "n": 40,
+        "p50_us": 30.554,
+        "p99_us": 86.911
+      },
+      "state_mb": 1.890436,
+      "what": "3-way join, group per order, top 10"
+    },
+    {
+      "batches": [
+        {
+          "changes": 100,
+          "changes_per_s": 45595.955091631906,
+          "ms": 2.1911270000000003
+        },
+        {
+          "changes": 1000,
+          "changes_per_s": 53816.87001729782,
+          "ms": 18.579564
+        },
+        {
+          "changes": 10000,
+          "changes_per_s": 54578.453571585895,
+          "ms": 183.219997
+        }
+      ],
+      "build_ms": 47.123473,
+      "by_kind": {
+        "delete_line": {
+          "max_us": 40.108000000000004,
+          "mean_us": 25.192300000000003,
+          "n": 10,
+          "p50_us": 26.667,
+          "p99_us": 40.108000000000004
+        },
+        "insert_line": {
+          "max_us": 86.856,
+          "mean_us": 36.2221,
+          "n": 10,
+          "p50_us": 31.012,
+          "p99_us": 86.856
+        },
+        "move_order": {
+          "max_us": 29.881999999999998,
+          "mean_us": 21.8169,
+          "n": 10,
+          "p50_us": 20.856,
+          "p99_us": 29.881999999999998
+        },
+        "update_price": {
+          "max_us": 110.091,
+          "mean_us": 54.064800000000005,
+          "n": 10,
+          "p50_us": 45.355000000000004,
+          "p99_us": 110.091
+        }
+      },
+      "changes_per_s": 29134.112330940217,
+      "matches_duckdb": true,
+      "name": "price_range",
+      "recompute_duckdb_1_thread_ms": 3.049260994885117,
+      "recompute_duckdb_8_threads_ms": 4.535990010481328,
+      "recompute_undertow_ms": 51.55999,
+      "rows_touched_per_change": 8.175,
+      "rss_mb": 46.79296875,
+      "single_change": {
+        "max_us": 110.091,
+        "mean_us": 34.32402499999999,
+        "n": 40,
+        "p50_us": 29.27,
+        "p99_us": 110.091
+      },
+      "state_mb": 1.03464,
+      "what": "MIN and MAX under deletions"
+    },
+    {
+      "batches": [
+        {
+          "changes": 100,
+          "changes_per_s": 48644.922710514555,
+          "ms": 2.053807
+        },
+        {
+          "changes": 1000,
+          "changes_per_s": 46267.24004115008,
+          "ms": 21.611423000000002
+        },
+        {
+          "changes": 10000,
+          "changes_per_s": 56238.16882493575,
+          "ms": 177.813063
+        }
+      ],
+      "build_ms": 7.002875,
+      "by_kind": {
+        "delete_line": {
+          "max_us": 17.804000000000002,
+          "mean_us": 15.5064,
+          "n": 10,
+          "p50_us": 15.827,
+          "p99_us": 17.804000000000002
+        },
+        "insert_line": {
+          "max_us": 70.048,
+          "mean_us": 25.959900000000005,
+          "n": 10,
+          "p50_us": 21.941,
+          "p99_us": 70.048
+        },
+        "move_order": {
+          "max_us": 89.95700000000001,
+          "mean_us": 52.784299999999995,
+          "n": 10,
+          "p50_us": 48.294999999999995,
+          "p99_us": 89.95700000000001
+        },
+        "update_price": {
+          "max_us": 59.499,
+          "mean_us": 32.4679,
+          "n": 10,
+          "p50_us": 29.117,
+          "p99_us": 59.499
+        }
+      },
+      "changes_per_s": 31566.03021658243,
+      "matches_duckdb": true,
+      "name": "inactive_customers",
+      "recompute_duckdb_1_thread_ms": 6.441482983063906,
+      "recompute_duckdb_8_threads_ms": 15.007686975877732,
+      "recompute_undertow_ms": 6.91355,
+      "rows_touched_per_change": 11.85,
+      "rss_mb": 46.79296875,
+      "single_change": {
+        "max_us": 89.95700000000001,
+        "mean_us": 31.679625000000005,
+        "n": 40,
+        "p50_us": 27.822,
+        "p99_us": 89.95700000000001
+      },
+      "state_mb": 0.431096,
+      "what": "LEFT JOIN, unmatched rows"
+    },
+    {
+      "batches": [
+        {
+          "changes": 100,
+          "changes_per_s": 35019.24132214445,
+          "ms": 2.853697
+        },
+        {
+          "changes": 1000,
+          "changes_per_s": 53693.38542593997,
+          "ms": 18.622746999999997
+        },
+        {
+          "changes": 10000,
+          "changes_per_s": 73632.72660138423,
+          "ms": 135.807098
+        }
+      ],
+      "build_ms": 5.092176,
+      "by_kind": {
+        "delete_line": {
+          "max_us": 22.722,
+          "mean_us": 18.1692,
+          "n": 10,
+          "p50_us": 18.352,
+          "p99_us": 22.722
+        },
+        "insert_line": {
+          "max_us": 72.452,
+          "mean_us": 37.4671,
+          "n": 10,
+          "p50_us": 35.545,
+          "p99_us": 72.452
+        },
+        "move_order": {
+          "max_us": 894.717,
+          "mean_us": 765.317,
+          "n": 10,
+          "p50_us": 771.022,
+          "p99_us": 894.717
+        },
+        "update_price": {
+          "max_us": 83.63900000000001,
+          "mean_us": 47.4651,
+          "n": 10,
+          "p50_us": 43.104,
+          "p99_us": 83.63900000000001
+        }
+      },
+      "changes_per_s": 4606.074675525071,
+      "matches_duckdb": true,
+      "name": "running_total",
+      "recompute_duckdb_1_thread_ms": 7.9186930088326335,
+      "recompute_duckdb_8_threads_ms": 8.264649019110948,
+      "recompute_undertow_ms": 5.37294,
+      "rows_touched_per_change": 1365.3,
+      "rss_mb": 46.91796875,
+      "single_change": {
+        "max_us": 894.717,
+        "mean_us": 217.10459999999998,
+        "n": 40,
+        "p50_us": 38.196,
+        "p99_us": 894.717
+      },
+      "state_mb": 0.196768,
+      "what": "window over 1500 days"
+    }
+  ]
+}
