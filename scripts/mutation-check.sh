@@ -7,14 +7,16 @@ root=$PWD
 work=$root/target/mutants
 mkdir -p "$work/crates" results
 cp Cargo.toml Cargo.lock "$work/"
-cp -r crates/undertow crates/difftest crates/undertow-wasm "$work/crates/"
+cp -r crates/. "$work/crates/"
+# Mutate from a snapshot, so that editing the sources during a run does no harm.
+mkdir -p "$work/pristine" && cp crates/undertow/src/*.rs "$work/pristine/"
 export ORACLE_PYTHON=$root/.tools/duck/bin/python CARGO_TARGET_DIR=$root/target/mutants-build
 cases=${CASES:-3000}
 jobs=${JOBS:-4}
 missed=0
 : > results/mutation-check.txt
 mutate() { # name, file, original text, replacement
-  python3 - "$work/crates/undertow/src/$2" "$root/crates/undertow/src/$2" "$3" "$4" <<'P'
+  python3 - "$work/crates/undertow/src/$2" "$work/pristine/$2" "$3" "$4" <<'P'
 import sys
 target, source, old, new = sys.argv[1:]
 text = open(source).read()
@@ -28,7 +30,7 @@ P
     verdict="caught by $(grep -o 'after [0-9]* cases' <<<"$out" | tail -1)"
   fi
   printf '%-44s %s\n' "$1" "${verdict/caught by after/caught after}" | tee -a results/mutation-check.txt
-  cp "$root/crates/undertow/src/$2" "$work/crates/undertow/src/$2"
+  cp "$work/pristine/$2" "$work/crates/undertow/src/$2"
 }
 mutate "join forgets delta x delta"               flow.rs 'for other in [&b.state, &b.delta]' 'for other in [&b.state]'
 mutate "outer join never unpads"                  flow.rs 'let sign = if shown(new) { 1 } else { -1 };' 'let sign = if shown(new) { 1 } else { 0 };'

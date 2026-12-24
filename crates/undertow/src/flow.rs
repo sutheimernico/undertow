@@ -16,7 +16,7 @@ use crate::batch::Batch;
 use crate::codec::{Row, encode, encode_null, encode_sort};
 use crate::error::Result;
 use crate::expr::{Expr, to_double};
-use crate::plan::{AggFunc, WindowFunc};
+use crate::plan::{AggFunc, Field, WindowFunc};
 use crate::sql::ast::{Frame, JoinKind, SetOp};
 use crate::store::{Index, KeyMap, Ordered, Weights, merge};
 use crate::types::{Datum, overflow};
@@ -54,6 +54,8 @@ pub struct Node {
     pub op: Op,
     pub inputs: Vec<Input>,
     pub label: String,
+    /// Columns of the output, or of the stored rows for an index.
+    pub fields: Vec<Field>,
     pub out: Batch,
     pub stats: Stats,
 }
@@ -243,6 +245,20 @@ impl Op {
             Op::Output(_) => "output",
             Op::One { .. } => "constant",
             Op::Taken => "",
+        }
+    }
+
+    /// Some of the rows this operator remembers, with their weights. Column names are in `Node::fields`.
+    pub fn sample(&self, limit: usize) -> Vec<(Vec<u8>, i64)> {
+        let once = |rows: Vec<Vec<u8>>| rows.into_iter().map(|r| (r, 1)).collect();
+        match self {
+            Op::Arrange(a) => a.state.iter().take(limit).map(|(k, r, w)| ([k, r].concat(), w)).collect(),
+            Op::Aggregate(a) => once(a.sample(limit)),
+            Op::Threshold(t) => t.state.iter().take(limit).map(|(r, w)| (r.to_vec(), w[0])).collect(),
+            Op::TopK(t) => t.state.iter().take(limit).map(|(e, w)| (split_entry(e).1.to_vec(), w)).collect(),
+            Op::Window(t) => t.state.iter().take(limit).map(|(e, w)| (split_entry(e).1.to_vec(), w)).collect(),
+            Op::Output(o) => o.iter().take(limit).map(|(r, w)| (r.to_vec(), w)).collect(),
+            Op::Join(_) | Op::Map(_) | Op::Plus | Op::One { .. } | Op::Taken => vec![],
         }
     }
 
@@ -910,7 +926,7 @@ impl Aggregate {
     }
 
     /// Current output rows for inspection.
-    pub fn sample(&self, limit: usize) -> Vec<Vec<u8>> {
+    fn sample(&self, limit: usize) -> Vec<Vec<u8>> {
         let mut out = Batch::default();
         let mut ends = Vec::new();
         let mut run = Run { inputs: &[], nodes: &[], mode: Mode::Live, first: false, probed: 0, ends: &mut ends };
@@ -1037,10 +1053,6 @@ impl Threshold {
         self.delta.clear();
         self.emitted |= std::mem::take(&mut self.will_emit);
     }
-
-    pub fn sample(&self, limit: usize) -> Vec<Vec<u8>> {
-        self.state.iter().take(limit).map(|(r, _)| r.to_vec()).collect()
-    }
 }
 
 // --- ordered operators ---
@@ -1129,10 +1141,6 @@ impl TopK {
         self.delta.iter().for_each(|(k, w)| self.state.add(k, w));
         self.delta.clear();
         self.emitted |= std::mem::take(&mut self.will_emit);
-    }
-
-    pub fn sample(&self, limit: usize) -> Vec<Vec<u8>> {
-        self.state.iter().take(limit).map(|(e, _)| split_entry(e).1.to_vec()).collect()
     }
 }
 
@@ -1231,10 +1239,6 @@ impl Window {
         self.delta.iter().for_each(|(k, w)| self.state.add(k, w));
         self.delta.clear();
         self.emitted |= std::mem::take(&mut self.will_emit);
-    }
-
-    pub fn sample(&self, limit: usize) -> Vec<Vec<u8>> {
-        self.state.iter().take(limit).map(|(e, _)| split_entry(e).1.to_vec()).collect()
     }
 }
 

@@ -18,6 +18,7 @@ pub fn lower(query: &plan::Query) -> Flow {
         op: Op::Output(Output::new(order)),
         inputs: vec![input],
         label: "Result".into(),
+        fields: query.plan.fields.clone(),
         out: Batch::default(),
         stats: Stats::default(),
     });
@@ -40,6 +41,10 @@ fn plain_columns(exprs: &[Expr]) -> Option<Vec<usize>> {
     exprs.iter().map(Expr::as_column).collect()
 }
 
+fn named(exprs: &[Expr], fields: &[Field]) -> Vec<Field> {
+    exprs.iter().map(|e| Field { name: plan::show(e, fields), ty: e.ty }).collect()
+}
+
 impl Builder {
     /// `signature` must describe the operator completely; equal signatures over equal inputs share one node.
     fn add(&mut self, signature: String, op: Op, inputs: Vec<Input>, label: String) -> Input {
@@ -47,9 +52,19 @@ impl Builder {
         if let Some(i) = self.shared.get(&key) {
             return Input::Node(*i);
         }
-        self.nodes.push(Node { op, inputs, label, out: Batch::default(), stats: Stats::default() });
+        self.nodes.push(Node { op, inputs, label, fields: vec![], out: Batch::default(), stats: Stats::default() });
         self.shared.insert(key, self.nodes.len() - 1);
         Input::Node(self.nodes.len() - 1)
+    }
+
+    /// Names the output columns of a node, unless an equal node already did.
+    fn describe(&mut self, input: Input, fields: impl FnOnce() -> Vec<Field>) -> Input {
+        if let Input::Node(n) = input
+            && self.nodes[n].fields.is_empty()
+        {
+            self.nodes[n].fields = fields();
+        }
+        input
     }
 
     fn map(&mut self, input: Input, predicate: Option<&Expr>, exprs: Option<&[Expr]>, label: String) -> Input {
@@ -74,10 +89,16 @@ impl Builder {
             return (input, positions);
         }
         let added: Vec<String> = all[fields.len()..].iter().map(|e| plan::show(e, fields)).collect();
-        (self.map(input, None, Some(&all), format!("compute {}", added.join(", "))), positions)
+        let node = self.map(input, None, Some(&all), format!("compute {}", added.join(", ")));
+        (self.describe(node, || named(&all, fields)), positions)
     }
 
     fn lower(&mut self, plan: &Plan) -> Input {
+        let node = self.lower_node(plan);
+        self.describe(node, || plan.fields.clone())
+    }
+
+    fn lower_node(&mut self, plan: &Plan) -> Input {
         match &plan.node {
             P::Scan { relation, .. } => {
                 let i = self.relations.iter().position(|r| r == relation).unwrap_or_else(|| {
@@ -115,7 +136,12 @@ impl Builder {
                 }
                 let same =
                     exprs.len() == fields.len() && exprs.iter().enumerate().all(|(i, e)| e.as_column() == Some(i));
-                let input = if same { self.lower(input) } else { self.lower_project(input, &exprs) };
+                let input = if same {
+                    self.lower(input)
+                } else {
+                    let node = self.lower_project(input, &exprs);
+                    self.describe(node, || named(&exprs, fields))
+                };
                 let signature = format!("aggregate {} {specs:?}", groups.len());
                 self.add(signature, Op::Aggregate(Box::new(Aggregate::new(groups.len(), specs))), vec![input], label)
             }
@@ -123,6 +149,7 @@ impl Builder {
                 let inputs = vec![self.lower(left), self.lower(right)];
                 if *op == SetOp::Union {
                     let both = self.add("plus".into(), Op::Plus, inputs, "union all".into());
+                    self.describe(both, || plan.fields.clone());
                     return if *all { both } else { self.distinct(both) };
                 }
                 let name = format!("{op:?}{}", if *all { " all" } else { "" }).to_lowercase();
@@ -140,6 +167,7 @@ impl Builder {
                 let order: Vec<SortColumn> = keys.iter().zip(&positions).map(|(k, p)| sort_column(k, |_| *p)).collect();
                 let signature = format!("top {order:?} {limit:?} {offset}");
                 let top = self.add(signature, Op::TopK(TopK::new(order, *limit, *offset)), vec![source], label);
+                self.inherit(top, source, &input.fields);
                 self.trim(top, &positions, &input.fields)
             }
             P::Window { input, partition, order, calls } => {
@@ -168,6 +196,10 @@ impl Builder {
                 if source_width == width {
                     return window;
                 }
+                self.inherit(window, source, &input.fields);
+                if let Input::Node(n) = window {
+                    self.nodes[n].fields.extend_from_slice(&plan.fields[width..]);
+                }
                 // Drop the computed helper columns between the input and the window results.
                 let keep: Vec<Expr> = plan
                     .fields
@@ -178,6 +210,15 @@ impl Builder {
                 self.map(window, None, Some(&keep), "keep result columns".into())
             }
         }
+    }
+
+    /// The node passes on the columns of its source.
+    fn inherit(&mut self, node: Input, source: Input, relation_fields: &[Field]) {
+        let fields = match source {
+            Input::Node(n) => self.nodes[n].fields.clone(),
+            Input::Relation(_) => relation_fields.to_vec(),
+        };
+        self.describe(node, || fields);
     }
 
     /// Removes helper columns that `columns_for` appended.
@@ -322,6 +363,12 @@ impl Builder {
         let signature = format!("arrange {key:?} {value:?} {keep_nulls}");
         let op = Op::Arrange(Arrange::new(key.clone(), value.clone(), keep_nulls));
         let node = self.add(signature, op, vec![source], label);
+        // An index shows its state: key columns, then the stored ones.
+        let mut all: Vec<Field> = fields.to_vec();
+        if let Input::Node(n) = source {
+            all.clone_from(&self.nodes[n].fields);
+        }
+        self.describe(node, || key.iter().chain(&value).map(|i| all[*i].clone()).collect());
         Arranged { node, key, value, below }
     }
 }

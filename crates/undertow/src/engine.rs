@@ -202,6 +202,11 @@ impl View {
         &self.query.plan.fields[..self.query.visible]
     }
 
+    /// All columns of the maintained result, including sort-only ones.
+    pub fn flow_fields(&self) -> Vec<Field> {
+        self.query.plan.fields.clone()
+    }
+
     /// Encoded rows with weights, in ORDER BY order if the view has one. Sort-only columns follow the visible ones.
     pub fn iter(&self) -> impl Iterator<Item = (&[u8], i64)> {
         self.flow.output().iter()
