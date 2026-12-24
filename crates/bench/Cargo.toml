@@ -1,0 +1,13 @@
+[package]
+name = "bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Latency, throughput and memory on synthetic TPC-H-style data"
+
+[dependencies]
+undertow = { path = "../undertow" }
+serde_json = "1"
+
+[lints]
+workspace = true
