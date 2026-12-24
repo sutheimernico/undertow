@@ -109,6 +109,7 @@ fn dispatch(op: u32, input: &str) -> String {
                 schema(db, &mut j);
             }
             8 => recompute(db, input, &mut j),
+            9 => lookup(db, arg(), arg(), &mut j),
             _ => j.null(),
         }
         j.finish()
@@ -301,6 +302,21 @@ fn rows(db: &Engine, name: &str, offset: usize, limit: usize, j: &mut Json) {
     });
 }
 
+/// Rows of a table by integer key, `null` for keys that are gone.
+fn lookup(db: &Engine, name: &str, ids: &str, j: &mut Json) {
+    let Some(table) = db.table(name) else { return j.null() };
+    let columns = table.fields();
+    j.object(|j| {
+        j.key("total").number(table.len());
+        j.key("rows").array(ids.split(',').filter_map(|id| id.parse().ok()), |j, id| {
+            match table.get(&[Value::Int(id)]) {
+                Some(row) => cells(&decode_row(row), &columns, j),
+                None => j.null(),
+            }
+        });
+    });
+}
+
 /// What one operator remembers.
 fn state(db: &Engine, name: &str, node: usize, j: &mut Json) {
     let Some(node) = db.view(name).and_then(|v| v.flow.nodes.get(node)) else { return j.null() };
@@ -343,6 +359,13 @@ mod tests {
         let graph = dispatch(3, "u");
         assert!(graph.contains(r#""plus":1,"minus":1"#), "{graph}");
         assert!(dispatch(4, "u\n0\n2").contains("\"rows\":[[\""));
+        assert!(
+            dispatch(9, "positionen\n5,99999").contains("\"rows\":[[\"5\",")
+                && dispatch(9, "positionen\n99999").ends_with("[null]}")
+        );
+        assert!(
+            dispatch(1, "CREATE VIEW a AS SELECT region r FROM u; CREATE VIEW b AS SELECT r FROM a").contains("true")
+        );
         assert!(dispatch(5, "u\n0").contains("bestellung_id"));
     }
 

@@ -52,9 +52,12 @@ ORDER BY umsatz DESC`,
       {
         label: 'Eine Menge erhöhen',
         sql: async (peek) => {
-          const lines = await peek('positionen', 1);
-          const id = first(lines, 'id');
-          return id && `UPDATE positionen SET menge = menge + 10 WHERE id = ${id}`;
+          // A line of a cancelled order would change nothing in the result.
+          const orders = await peek('bestellungen', 40);
+          const valid = new Set(orders.rows.filter((r) => r[3] !== 'storniert').map((r) => r[0]));
+          const lines = (await peek('positionen', 40)).rows.filter((r) => valid.has(r[1] ?? null));
+          const line = lines[Math.floor(Math.random() * lines.length)];
+          return line ? `UPDATE positionen SET menge = menge + 10 WHERE id = ${line[0]}` : null;
         },
       },
       {

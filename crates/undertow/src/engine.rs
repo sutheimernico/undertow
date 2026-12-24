@@ -104,6 +104,25 @@ impl binder::Catalog for Engine {
     }
 }
 
+/// The catalog as it would be after the first statements of a script.
+struct Draft<'e> {
+    engine: &'e Engine,
+    views: Vec<(String, Vec<Field>)>,
+}
+
+impl binder::Catalog for Draft<'_> {
+    fn relation(&self, name: &str) -> Option<binder::Relation> {
+        match self.views.iter().rposition(|(n, _)| n == name) {
+            Some(i) => Some(binder::Relation { id: self.engine.relations.len() + i, fields: self.views[i].1.clone() }),
+            None => self.engine.relation(name),
+        }
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.views.iter().map(|(n, _)| n.clone()).chain(self.engine.names()).collect()
+    }
+}
+
 impl Relation {
     fn name(&self) -> &str {
         match self {
@@ -141,6 +160,16 @@ impl Table {
     pub fn iter(&self) -> impl Iterator<Item = (&[u8], i64)> {
         let keyed = !self.primary_key.is_empty();
         self.rows.iter().map(move |(key, row, w)| (if keyed { row } else { key }, w))
+    }
+
+    /// The encoded row with this primary key.
+    pub fn get(&self, key: &[Value]) -> Option<&[u8]> {
+        if self.primary_key.is_empty() || key.len() != self.primary_key.len() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        key.iter().for_each(|v| encode(v, &mut bytes));
+        self.rows.find(&bytes).and_then(|k| self.rows.rows(k).next()).map(|(row, _)| row)
     }
 
     fn key(&self, row: &[u8]) -> Vec<u8> {
@@ -344,12 +373,17 @@ impl Engine {
         Ok(out)
     }
 
-    /// Binds a query without running it, for live error checking in an editor.
+    /// Binds a script without running it, for live error checking in an editor. Views may read earlier ones of the script.
     pub fn check(&self, sql: &str) -> Result<()> {
+        let mut scope = Draft { engine: self, views: vec![] };
         for (statement, _) in parser::parse(sql)? {
             match statement {
-                Statement::Query(q) | Statement::Explain(q) | Statement::CreateView { query: q, .. } => {
-                    Binder::new(self).bind(&q)?;
+                Statement::Query(q) | Statement::Explain(q) => drop(Binder::new(&scope).bind(&q)?),
+                Statement::CreateView { name, columns, query, .. } => {
+                    let query = Binder::new(&scope).bind(&query)?;
+                    let mut fields = query.plan.fields[..query.visible].to_vec();
+                    fields.iter_mut().zip(&columns).for_each(|(f, c)| f.name.clone_from(&c.name));
+                    scope.views.push((name.name, fields));
                 }
                 _ => {}
             }
