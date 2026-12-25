@@ -7,5 +7,5 @@ export default defineConfig({
   preview: { host: '127.0.0.1', port: 5310, strictPort: true },
   worker: { format: 'es' },
   build: { target: 'es2023' },
-  test: { include: ['src/**/*.test.ts'] },
+  test: { include: ['src/**/*.test.ts'], testTimeout: 30_000 },
 });

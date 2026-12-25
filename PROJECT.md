@@ -20,7 +20,23 @@ art for the idea; no code is taken from it.
 - Workbench: live dataflow graph, operator inspection, cell editing, scenarios, positioned SQL errors.
 
 ## 3 Status
-Scaffold. See `docs/superpowers/plans/`.
+Paused 2026-12-25 about 01:06 on Nico's order; resumes after 03:00. WIP commit, gate not run on it.
+
+Works: engine core, difftest (small campaigns only), bench harness (dev build only), WASM bindings, workbench UI in the
+browser (all six scenarios seen in screenshots at 1440 px, three of them; first screen at 820 and 390 px).
+Written but never run: the new limits in the difftest (`oracle.py`, exit codes 2 and 3), `search_ms`, the paged arena
+is only an idea so far.
+
+Next steps, in this order:
+1. Find why one DuckDB oracle grew to 9.6 GB (mutant "EXCEPT ALL behaves like EXCEPT", seed 1, 2 jobs). Known: the
+   oracle never sees engine output; random cases stay near 95 MB; the first failure (case 17) shrinks without growth.
+   Suspect: shrinking a later failure. The guarded oracle ends itself at 1.2 GB and names the case.
+2. Teach `scripts/mutation-check.sh` the exit codes: 1 and 3 = caught, 2 = DuckDB limit, inconclusive. Never a pass.
+   Mutation check and large campaigns only after 03:00 through `heavy.sh`.
+3. `web/e2e/workbench.spec.ts` (effects, overlaps at three widths), then screenshots of the vertical chart.
+4. Store: pages instead of growing `Vec`s and incremental rehash (a 19 ms spike on the first update after loading is
+   suspected to be the copy; not measured yet).
+5. Release benchmarks up to 10 M rows, large campaign, reviews, README, final gate.
 
 ## 4 Decisions
 | Date | Decision | Why |
@@ -30,3 +46,15 @@ Scaffold. See `docs/superpowers/plans/`.
 
 ## 5 Needs Nico
 - Public release (remote, visibility). Nothing is pushed.
+
+## Signature names
+
+English names for the signature features (Nico's decision). First use in the UI always carries a German line; buttons,
+explanations and errors stay plain German, SQL terms stay as they are.
+
+| Name | What it is | German line in the UI |
+|---|---|---|
+| Wake | The path of one change through the dataflow | Der Weg der letzten Änderung |
+| Soundings | Rows touched against rows a recomputation reads | Angefasste Zeilen im Vergleich |
+| Swell | The stream of business events | Änderungen im Dauerlauf |
+| Plumb Line | Differential testing against DuckDB (docs only) | |

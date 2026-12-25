@@ -106,6 +106,8 @@ export interface EngineError {
 export interface Executed {
   ok: true;
   ms: number;
+  /** Part of `ms` spent finding the rows of UPDATE and DELETE. */
+  search_ms: number;
   ticks: number;
   changes: number;
   changed?: string[];
@@ -128,6 +130,7 @@ export const OPS = {
   demo: 6,
   reset: 7,
   recompute: 8,
+  find: 9,
 } as const;
 
 export type Op = keyof typeof OPS;

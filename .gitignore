@@ -7,3 +7,4 @@ web/public/*.wasm
 .env
 .env.*
 !.env.example
+*.tsbuildinfo

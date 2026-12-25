@@ -2,6 +2,8 @@
 //!
 //! `difftest [--cases N] [--seed S] [--jobs J]` runs random cases. Each case is checked after every transaction:
 //! the incremental view, the same view without the optimiser, and a fresh evaluation must all equal DuckDB's answer.
+//! Exit code 1 is a wrong result, 2 a case DuckDB could not answer within its limits (inconclusive, never a pass), 3 an
+//! engine that ran out of its own limits.
 //! Failures are shrunk and written to `crates/difftest/regressions/`, which every run replays first.
 
 mod choices;
@@ -9,9 +11,9 @@ mod generate;
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Instant;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use choices::{Choices, shrink};
 use generate::Case;
@@ -25,8 +27,17 @@ fn flag(name: &str) -> bool {
 
 const REGRESSIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/regressions");
 
+/// What DuckDB says about a case.
+enum Answer {
+    Rows(Vec<Cells>),
+    /// It rejects the query.
+    Rejected(String),
+    /// It ran into a limit, so there is nothing to compare with.
+    Limit(String),
+}
+
 struct Oracle {
-    _child: Child,
+    child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
 }
@@ -43,21 +54,75 @@ impl Oracle {
             .expect("DuckDB oracle starts; run scripts/setup-oracle.sh once");
         let input = child.stdin.take().expect("piped");
         let output = BufReader::new(child.stdout.take().expect("piped"));
-        Oracle { _child: child, input, output }
+        Oracle { child, input, output }
     }
 
-    /// Results after setup and after every step, or DuckDB's error.
-    fn run(&mut self, case: &Case) -> Result<Vec<Vec<Vec<Json>>>, String> {
+    /// Results after setup and after every step.
+    fn run(&mut self, case: &Case) -> Answer {
         let setup: Vec<&String> = case.setup.iter().chain(&case.views).collect();
         let request = json!({"setup": setup, "steps": case.steps, "query": case.query});
-        writeln!(self.input, "{request}").expect("oracle accepts input");
         let mut line = String::new();
-        self.output.read_line(&mut line).expect("oracle answers");
-        let mut reply: Json = serde_json::from_str(&line).expect("oracle speaks JSON");
-        if let Some(error) = reply["error"].as_str() {
-            return Err(error.to_string());
+        let sent = writeln!(self.input, "{request}").and_then(|()| self.output.read_line(&mut line));
+        let reply = serde_json::from_str::<Json>(&line);
+        let (Ok(_), Ok(mut reply)) = (sent, reply) else {
+            *self = Oracle::restart(self);
+            return Answer::Limit("the DuckDB process died".into());
+        };
+        if let Some(limit) = reply["limit"].as_str() {
+            let limit = limit.to_string();
+            *self = Oracle::restart(self);
+            return Answer::Limit(limit);
         }
-        Ok(serde_json::from_value(reply["results"].take()).expect("rows of cells"))
+        if let Some(error) = reply["error"].as_str() {
+            return Answer::Rejected(error.to_string());
+        }
+        Answer::Rows(serde_json::from_value(reply["results"].take()).expect("rows of cells"))
+    }
+
+    fn restart(old: &mut Oracle) -> Self {
+        // It may have ended by itself already.
+        let _ = old.child.kill();
+        let _ = old.child.wait();
+        Oracle::start()
+    }
+}
+
+impl Drop for Oracle {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Start of the engine's current piece of work per worker, in ms since the start of the campaign; 0 is idle.
+static BUSY: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
+static START: OnceLock<Instant> = OnceLock::new();
+const ENGINE_SECONDS: u64 = 20;
+const ENGINE_MB: u64 = 1200;
+
+thread_local! {
+    static WORKER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn clock() -> u64 {
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+/// Ends the campaign if the engine hangs or eats memory. DuckDB lives in other processes with limits of their own.
+fn watch_engine() {
+    loop {
+        std::thread::sleep(Duration::from_millis(50));
+        let statm = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
+        let pages: u64 = statm.split(' ').nth(1).and_then(|p| p.parse().ok()).unwrap_or(0);
+        let hangs = BUSY.iter().any(|b| {
+            let since = b.load(Ordering::Relaxed);
+            since > 0 && clock().saturating_sub(since) > ENGINE_SECONDS * 1000
+        });
+        if hangs || pages * 4096 >> 20 > ENGINE_MB {
+            let why = if hangs { format!("over {ENGINE_SECONDS} s") } else { format!("over {ENGINE_MB} MB") };
+            println!("ENGINE LIMIT: undertow needs {why} for one case");
+            std::process::exit(3);
+        }
     }
 }
 
@@ -106,6 +171,8 @@ enum Verdict {
     /// DuckDB rejects the generated query.
     Skip(String),
     Fail(String),
+    /// No referee, so no verdict.
+    Limit(String),
 }
 
 fn load(case: &Case, mut db: Engine) -> undertow::Result<Engine> {
@@ -149,9 +216,11 @@ fn keyed(case: &Case, create: &str) -> bool {
 
 fn check(case: &Case, oracle: &mut Oracle) -> Verdict {
     let expected = match oracle.run(case) {
-        Ok(results) => results,
-        Err(e) => return Verdict::Skip(e),
+        Answer::Rows(results) => results,
+        Answer::Rejected(e) => return Verdict::Skip(e),
+        Answer::Limit(e) => return Verdict::Limit(e),
     };
+    BUSY[WORKER.get()].store(clock(), Ordering::Relaxed);
     let (mut db, mut plain) = match (load(case, Engine::new()), load(case, Engine::without_optimiser())) {
         (Ok(a), Ok(b)) => (a, b),
         (Err(e), _) | (_, Err(e)) => return Verdict::Fail(format!("undertow rejects the case: {e}")),
@@ -209,8 +278,9 @@ fn check(case: &Case, oracle: &mut Oracle) -> Verdict {
 
 /// A panic in the engine is a failure like any other and must be shrinkable.
 fn check_safely(case: &Case, oracle: &mut Oracle) -> Verdict {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(case, oracle)))
-        .unwrap_or_else(|_| Verdict::Fail("undertow panics".into()))
+    let verdict = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(case, oracle)));
+    BUSY[WORKER.get()].store(0, Ordering::Relaxed);
+    verdict.unwrap_or_else(|_| Verdict::Fail("undertow panics".into()))
 }
 
 fn describe(case: &Case) -> String {
@@ -258,14 +328,23 @@ fn main() {
     }
     // Shrinking runs into the same panic hundreds of times; one line per final failure is enough.
     std::panic::set_hook(Box::new(|_| {}));
+    std::thread::spawn(watch_engine);
     let mut failed = false;
+    let mut unanswered: u64 = 0;
     let mut oracle = Oracle::start();
     let known = regressions();
     for (name, choices) in &known {
         let case = generate::case(&mut Choices::replay(choices.clone()));
-        if let Verdict::Fail(why) = check_safely(&case, &mut oracle) {
-            println!("REGRESSION {name}: {why}\n{}", describe(&case));
-            failed = true;
+        match check_safely(&case, &mut oracle) {
+            Verdict::Fail(why) => {
+                println!("REGRESSION {name}: {why}\n{}", describe(&case));
+                failed = true;
+            }
+            Verdict::Limit(why) => {
+                println!("UNANSWERED {name}: {why}");
+                unanswered += 1;
+            }
+            Verdict::Pass { .. } | Verdict::Skip(_) => {}
         }
     }
     println!("{} known regressions replayed", known.len());
@@ -273,12 +352,17 @@ fn main() {
     let started = Instant::now();
     let (next, passed, skipped, checks) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
     let nonempty = AtomicU64::new(0);
+    let limits = AtomicU64::new(unanswered);
     let stop = AtomicBool::new(failed);
     let reasons: Mutex<std::collections::BTreeMap<String, u64>> = Mutex::default();
     let failures: Mutex<Vec<String>> = Mutex::default();
     std::thread::scope(|scope| {
-        for _ in 0..jobs {
-            scope.spawn(|| {
+        for worker in 0..jobs {
+            let (next, passed, skipped, checks, nonempty, limits) =
+                (&next, &passed, &skipped, &checks, &nonempty, &limits);
+            let (stop, reasons, failures) = (&stop, &reasons, &failures);
+            scope.spawn(move || {
+                WORKER.set(1 + worker as usize % (BUSY.len() - 1));
                 let mut oracle = Oracle::start();
                 while !stop.load(Ordering::Relaxed) {
                     let i = next.fetch_add(1, Ordering::Relaxed);
@@ -299,8 +383,16 @@ fn main() {
                             let short: String = why.chars().take(70).collect();
                             *reasons.lock().expect("no poison").entry(short).or_default() += 1;
                         }
+                        Verdict::Limit(why) => {
+                            limits.fetch_add(1, Ordering::Relaxed);
+                            println!("UNANSWERED seed {seed}: {why}\n{}", describe(&case));
+                        }
                         Verdict::Fail(_) => {
+                            let deadline = Instant::now() + Duration::from_secs(60);
                             let minimal = shrink(choices.used(), 1500, |c| {
+                                if Instant::now() > deadline {
+                                    return None;
+                                }
                                 let mut choices = Choices::replay(c.to_vec());
                                 let case = generate::case(&mut choices);
                                 matches!(check_safely(&case, &mut oracle), Verdict::Fail(_)).then(|| choices.used())
@@ -338,15 +430,19 @@ fn main() {
         println!("skipped {n}: {why}");
     }
     println!(
-        "seed {first}: {} cases passed ({} states compared, {} of them non-empty, 3 evaluations each), {} skipped by DuckDB, {} failed, {:.0} s",
+        "seed {first}: {} cases passed ({} states compared, {} of them non-empty, 3 evaluations each), {} skipped by DuckDB, {} unanswered (DuckDB limit), {} failed, {:.0} s",
         passed.load(Ordering::Relaxed),
         checks.load(Ordering::Relaxed),
         nonempty.load(Ordering::Relaxed),
         skipped.load(Ordering::Relaxed),
+        limits.load(Ordering::Relaxed),
         failures.len(),
         started.elapsed().as_secs_f64()
     );
     if failed || !failures.is_empty() {
         std::process::exit(1);
+    }
+    if limits.load(Ordering::Relaxed) > 0 {
+        std::process::exit(2);
     }
 }

@@ -168,7 +168,7 @@ fn delta(batch: &Batch, fields: &[Field], j: &mut Json) {
 }
 
 fn execute(db: &mut Engine, sql: &str, j: &mut Json) {
-    let before = db.ticks();
+    let (before, searched) = (db.ticks(), db.search_nanos());
     let started = clock();
     let result = db.execute(sql);
     let nanos = clock().saturating_sub(started);
@@ -179,6 +179,7 @@ fn execute(db: &mut Engine, sql: &str, j: &mut Json) {
     j.object(|j| {
         j.key("ok").bool(true);
         j.key("ms").number(nanos as f64 / 1e6);
+        j.key("search_ms").number((db.search_nanos() - searched) as f64 / 1e6);
         j.key("ticks").number(db.ticks() - before);
         j.key("changes")
             .number(outcomes.iter().map(|o| if let Outcome::Changed(n) = o { *n } else { 0 }).sum::<usize>());

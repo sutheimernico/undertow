@@ -1,0 +1,7 @@
+join forgets delta x delta                   caught after 6 cases
+outer join never unpads                      caught after 7 cases
+residual match count ignores deletions       caught after 702 cases
+NULL join keys match each other              caught after 37 cases
+MIN/MAX ignore deletions                     caught after 188 cases
+COUNT(DISTINCT) counts every copy            caught after 45 cases
+SUM over only NULLs is 0                     caught after 4 cases

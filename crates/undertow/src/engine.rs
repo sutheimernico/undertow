@@ -72,6 +72,8 @@ pub struct Engine {
     changed: Vec<usize>,
     table_deltas: BTreeMap<usize, Batch>,
     ticks: u64,
+    /// Time spent looking for the rows of UPDATE and DELETE, over all statements.
+    search_nanos: u64,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -267,7 +269,7 @@ impl Engine {
             in_transaction: false,
             changed: vec![],
             table_deltas: BTreeMap::new(),
-            ticks: 0,
+            ticks: 0, search_nanos: 0,
         }
     }
 
@@ -334,6 +336,11 @@ impl Engine {
     /// The last change of a table, if the last tick changed it.
     pub fn table_delta(&self, id: usize) -> Option<&Batch> {
         self.table_deltas.get(&id)
+    }
+
+    /// Total time spent finding the rows of UPDATE and DELETE. Without a key in WHERE that is a scan of the table.
+    pub fn search_nanos(&self) -> u64 {
+        self.search_nanos
     }
 
     pub fn ticks(&self) -> u64 {
@@ -462,11 +469,11 @@ impl Engine {
                 self.write(changes)
             }
             Statement::Update { table, set, filter } => {
-                let changes = self.plan_update(table, Some(set), filter.as_ref())?;
+                let changes = self.search(table, Some(set), filter.as_ref())?;
                 self.write(changes)
             }
             Statement::Delete { table, filter } => {
-                let changes = self.plan_update(table, None, filter.as_ref())?;
+                let changes = self.search(table, None, filter.as_ref())?;
                 self.write(changes)
             }
             Statement::Begin => {
@@ -573,6 +580,18 @@ impl Engine {
     }
 
     /// UPDATE if `set` is given, DELETE otherwise.
+    fn search(
+        &mut self,
+        name: &ast::Ident,
+        set: Option<&[(ast::Ident, ast::Expr)]>,
+        filter: Option<&ast::Expr>,
+    ) -> Result<Changes> {
+        let started = (self.clock)();
+        let changes = self.plan_update(name, set, filter);
+        self.search_nanos += (self.clock)().saturating_sub(started);
+        changes
+    }
+
     fn plan_update(
         &self,
         name: &ast::Ident,
