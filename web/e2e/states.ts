@@ -5,10 +5,18 @@ import { type Page, chromium } from '@playwright/test';
 const folder = process.argv[2] ?? 'states';
 const url = process.argv[3] ?? 'http://127.0.0.1:5310';
 mkdirSync(folder, { recursive: true });
-const browser = await chromium.launch();
+const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
 
 const states: [string, (page: Page) => Promise<unknown>][] = [
   ['inspector', async (p) => p.locator('.symbol[data-kind=aggregate]').click()],
+  [
+    'inspector-top',
+    async (p) => {
+      await p.getByRole('button', { name: 'Top 10 Kunden' }).click();
+      await p.getByTestId('touched').waitFor();
+      await p.locator('.symbol[data-kind=aggregate]').click();
+    },
+  ],
   [
     'inspector-state',
     async (p) => {
@@ -50,12 +58,15 @@ async function run(page: Page, sql: string) {
 }
 
 const only = process.argv[4]?.split(',');
-for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+for (const [width, height] of [[1440, 900], [1280, 800], [820, 1180], [390, 844]] as const) {
   for (const [name, act] of states) {
     if (only && !only.includes(name)) continue;
+    if ((width === 1280 || width === 820) && !name.startsWith('inspector')) continue;
     const page = await browser.newPage({ viewport: { width, height }, locale: 'de-DE' });
     page.on('pageerror', (e) => console.log(width, name, e.message));
     await page.goto(url);
+    // A full-page picture is taken without the scrollbar of the page, so the layout has to do without it as well.
+    if (width < 1100) await page.addStyleTag({ content: 'html { scrollbar-width: none; }' });
     await page.getByTestId('touched').waitFor({ timeout: 60_000 });
     await page.waitForTimeout(1500);
     try {

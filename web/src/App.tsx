@@ -33,9 +33,8 @@ export function App() {
         </section>
         <section className="sea" aria-label="Weg der Änderung">
           <Comparison state={state} />
-          <div className={selected ? 'water with-inspector' : 'water'}>
+          <div className="water">
             <Chart state={state} />
-            {selected && <Inspector item={selected} wave={state.wave} />}
           </div>
           <ul className="key" aria-label="Legende">
             <li className="key-touched">
@@ -56,7 +55,8 @@ export function App() {
           </ul>
         </section>
         <section className="shores">
-          <SourcePane state={state} />
+          {/* The chart keeps its full width; the inspector borrows the place of the base tables. */}
+          {selected ? <Inspector item={selected} wave={state.wave} /> : <SourcePane state={state} />}
           <ResultPane state={state} />
         </section>
       </main>

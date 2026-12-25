@@ -10,11 +10,15 @@ import { play, timing } from './wave';
 /** How long a change travels from table to result. Slower than the engine by a factor of a thousand, on purpose. */
 export const WAVE_MS = { manual: 850, slow: 850, fast: 140, max: 0 } as const;
 
-/** Below this width the flow runs downwards. */
+/** Below this width the flow runs downwards, */
 const NARROW = 700;
+/** and up to this one if it would not fit sideways. Wider charts have a fixed height and scroll instead. */
+const MIDDLE = 900;
 const PADDING = 14;
 /** Room for the heading, which would otherwise cover the first table of a downward flow. */
 const HEADING = 34;
+/** Sideways the heading sits in a corner, but the numbers above the top lane still need this much distance to it. */
+const HEADING_SIDEWAYS = 18;
 
 function Symbol({ item, at, wave, vertical }: { item: Item; at: number; wave: number; vertical: boolean }) {
   const state = session.state.selected;
@@ -30,7 +34,7 @@ function Symbol({ item, at, wave, vertical }: { item: Item; at: number; wave: nu
   return (
     <button
       type="button"
-      className={`symbol ${item.size}${passed ? ' passed' : ''}${vertical ? ' down' : ''}`}
+      className={`symbol ${item.size}${passed ? ' passed' : ''}${vertical ? ' down' : ''}${item.aside ? ' aside' : ''}`}
       style={{ left: item.x, top: item.y, '--at': `${at}ms` } as CSSProperties}
       aria-label={spoken.filter(Boolean).join(', ')}
       aria-pressed={state === item.id}
@@ -83,17 +87,21 @@ export function Chart({ state }: { state: State }) {
     return () => observer.disconnect();
   }, []);
 
-  const vertical = size.width < NARROW;
+  const vertical = useMemo(
+    () => size.width < NARROW || (size.width < MIDDLE && smallest(items, false)[0] + PADDING * 2 > size.width),
+    [items, size.width],
+  );
   const [least, tall] = useMemo(() => smallest(items, vertical).map((n) => n + PADDING * 2) as [number, number], [items, vertical]);
   // The downward chart is as long as it needs to be, the sideways one fills its frame.
+  const heading = vertical ? HEADING : HEADING_SIDEWAYS;
   const needed = vertical ? tall + HEADING : null;
   const chart = useMemo(() => {
     const width = Math.max(size.width, least);
     const height = needed ?? Math.max(size.height, tall);
-    const placed = layout(items, width - PADDING * 2, height - (needed === null ? 0 : HEADING) - PADDING * 2, vertical);
+    const placed = layout(items, width - PADDING * 2, height - heading - PADDING * 2, vertical);
     for (const item of placed.items) {
       item.x += PADDING;
-      item.y += PADDING + (needed === null ? 0 : HEADING);
+      item.y += PADDING + heading;
     }
     return { ...placed, width, height };
   }, [items, size, vertical, least, tall, needed]);

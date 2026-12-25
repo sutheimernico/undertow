@@ -6,14 +6,16 @@ const folder = process.argv[2] ?? 'shots';
 const url = process.argv[3] ?? 'http://127.0.0.1:5310';
 const only = process.argv[4]?.split(',');
 mkdirSync(folder, { recursive: true });
-const browser = await chromium.launch();
-for (const [width, height] of [[1440, 900], [820, 1180], [390, 844]] as const) {
+const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
+for (const [width, height] of [[1440, 900], [1280, 800], [820, 1180], [390, 844]] as const) {
   if (only && !only.includes(String(width))) continue;
   const page = await browser.newPage({ viewport: { width, height }, locale: 'de-DE' });
   page.on('console', (m) => ['error', 'warning'].includes(m.type()) && console.log(width, m.type(), m.text()));
   page.on('pageerror', (e) => console.log(width, 'pageerror', e.message));
   const shot = (name: string, fullPage = false) => page.screenshot({ path: `${folder}/${width}-${name}.png`, fullPage });
   await page.goto(url);
+  // A full-page picture is taken without the scrollbar of the page, so the layout has to do without it as well.
+  if (width < 1100) await page.addStyleTag({ content: 'html { scrollbar-width: none; }' });
   await shot('00-loading');
   await page.getByTestId('touched').waitFor({ timeout: 60_000 });
   await page.waitForTimeout(2600);

@@ -142,6 +142,10 @@ test('clicking an operator shows its last delta and its state', async ({ page })
   await expect(inspector.getByRole('heading')).toHaveText('Gruppieren');
   await expect(inspector.locator('tr.plus')).toHaveCount(1);
   await expect(inspector.locator('tr.minus')).toHaveCount(1);
+  // Before and after are both in sight, also on a small laptop.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(inspector.locator('tr.plus')).toBeInViewport({ ratio: 1 });
+  await expect(inspector.locator('tr.minus')).toBeInViewport({ ratio: 1 });
   await inspector.getByRole('tab', { name: 'Merkt sich' }).click();
   await expect(inspector.locator('tbody tr')).toHaveCount(5);
   await inspector.getByRole('button', { name: 'Schließen' }).click();
@@ -155,7 +159,7 @@ test('on a phone the chart stays next to the open inspector', async ({ page }) =
   await symbol.click();
   await expect(page.getByRole('complementary').getByRole('heading')).toHaveText('Gruppieren');
   const chart = await page.getByTestId('chart').boundingBox();
-  expect(chart?.width).toBe(390);
+  expect(chart?.width).toBe(await page.evaluate(() => document.documentElement.clientWidth));
   expect(chart?.height).toBeGreaterThan(400);
   await symbol.click();
   await expect(page.getByRole('complementary')).toHaveCount(0);
@@ -237,9 +241,9 @@ test('every action of every scenario changes its result', async ({ page }) => {
   }
 });
 
-for (const width of [1440, 820, 390]) {
+for (const width of [1440, 1280, 820, 390]) {
   test(`no sideways scrolling and no overlapping names at ${width} px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
+    await page.setViewportSize({ width, height: width === 1280 ? 800 : 900 });
     await open(page);
     for (const name of NAMES) {
       await page.getByRole('button', { name, exact: true }).click();
@@ -262,6 +266,67 @@ for (const width of [1440, 820, 390]) {
         return out;
       });
       expect.soft(found, name).toEqual([]);
+    }
+  });
+}
+
+for (const width of [1440, 1280, 820, 390]) {
+  test(`the inspector shows every step without sideways scrolling at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 1440 ? 900 : 800 });
+    await open(page);
+    for (const name of NAMES) {
+      await page.getByRole('button', { name, exact: true }).click();
+      await touched(page).waitFor();
+      await expect(page.locator('.moves button').first()).toBeEnabled();
+      const chart = await page.getByTestId('chart').boundingBox();
+      const symbols = page.locator('.symbol:not(.minor)');
+      for (let i = 0; i < (await symbols.count()); i++) {
+        await symbols.nth(i).click();
+        const inspector = page.getByRole('complementary');
+        await expect(inspector).toBeVisible();
+        const step = `${name}: ${await symbols.nth(i).getAttribute('aria-label')}`;
+        const wide = () =>
+          page.evaluate(() =>
+            [...document.querySelectorAll('.inspector, .inspector .grid-scroll, .scroller')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.className} ${e.scrollWidth} > ${e.clientWidth}`),
+          );
+        expect.soft(await wide(), step).toEqual([]);
+        const kept = inspector.getByRole('tab', { name: 'Merkt sich' });
+        if (await kept.count()) {
+          await kept.click();
+          await inspector.locator('tbody tr').first().waitFor();
+          expect.soft(await wide(), `${step}, kept`).toEqual([]);
+          await inspector.getByRole('tab', { name: 'Letzte Änderung' }).click();
+        }
+      }
+      expect((await page.getByTestId('chart').boundingBox())?.width).toBe(chart?.width);
+      await page.getByRole('button', { name: 'Schließen' }).click();
+    }
+  });
+
+  test(`no line runs through a caption at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page);
+    for (const name of NAMES) {
+      await page.getByRole('button', { name, exact: true }).click();
+      await touched(page).waitFor();
+      const crossed = await page.evaluate(() => {
+        const texts = [...document.querySelectorAll('.symbol .caption > *')].map((e) => {
+          const range = document.createRange();
+          range.selectNodeContents(e);
+          return { text: e.textContent ?? '', box: range.getBoundingClientRect() };
+        });
+        const out = new Set<string>();
+        for (const line of document.querySelectorAll<SVGPathElement>('.course:not(.moving)')) {
+          const origin = line.ownerSVGElement?.getBoundingClientRect() as DOMRect;
+          for (let at = 0; at < line.getTotalLength(); at += 2) {
+            const p = line.getPointAtLength(at);
+            const [x, y] = [p.x + origin.left, p.y + origin.top];
+            for (const { text, box } of texts) if (x > box.left && x < box.right && y > box.top && y < box.bottom) out.add(text);
+          }
+        }
+        return [...out];
+      });
+      expect.soft(crossed, name).toEqual([]);
     }
   });
 }

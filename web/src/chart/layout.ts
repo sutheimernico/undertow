@@ -24,7 +24,12 @@ export interface Item {
   y: number;
   /** Width the caption may take before it runs into the one next to it, in px. */
   room: number;
+  /** The caption stands to the right below the symbol instead of centred. */
+  aside: boolean;
 }
+
+/** How far a caption that stands aside still reaches to the left of its symbol. */
+const ASIDE = 18;
 
 export interface Edge {
   id: string;
@@ -66,7 +71,7 @@ const hasRows = (delta: Delta | undefined) => (delta && delta.plus + delta.minus
 export function connect(graphs: Graph[]): Item[] {
   const items = new Map<string, Item>();
   const output = new Map(graphs.map((g) => [g.name, `${g.name}/${g.nodes.length - 1}`]));
-  const blank = { layer: 0, x: 0, y: 0, room: CAPTION };
+  const blank = { layer: 0, x: 0, y: 0, room: CAPTION, aside: false };
   graphs.forEach((graph, position) => {
     const relationId = (r: GraphRelation) => output.get(r.name) ?? `table/${r.name}`;
     for (const relation of graph.relations) {
@@ -191,6 +196,16 @@ export function layout(items: Item[], width: number, height: number, vertical: b
   for (const item of named) {
     const next = named.filter((i) => i !== item && Math.abs(i.y - item.y) < 90).map((i) => Math.abs(i.x - item.x));
     item.room = vertical ? CAPTION : Math.max(48, Math.min(CAPTION, ...next.map((distance) => distance - 14)));
+    item.aside = false;
+  }
+  // A line that comes in from below would cross a centred caption. It moves to the right, where only the output runs.
+  for (const item of vertical ? [] : named) {
+    item.aside = item.size === 'major' && item.inputs.some((id) => (byId.get(id)?.y ?? 0) > item.y + 8);
+    if (!item.aside) continue;
+    const free = named
+      .filter((i) => i.x > item.x && Math.abs(i.y - item.y) < 90)
+      .map((i) => i.x - item.x - (i.size === 'index' ? 17 : i.room / 2) - 8);
+    item.room = Math.max(68, Math.min(CAPTION, ...free.map((width) => width + ASIDE)));
   }
   const edges = items.flatMap((to) =>
     to.inputs.flatMap((id, i) => {
