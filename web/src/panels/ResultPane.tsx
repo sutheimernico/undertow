@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { WAVE_MS } from '../chart/Chart';
-import type { Delta, Page } from '../engine/types';
+import type { Cell, Delta, Page } from '../engine/types';
 import { cell, isId, isNumeric, plural } from '../format';
 import type { State } from '../session';
-import { lookup, pair } from './diff';
+import { lookup, pair, turnover } from './diff';
 
 interface Shown {
   page: Page;
@@ -38,6 +38,11 @@ export function ResultPane({ state }: { state: State }) {
     );
   }
   const { page } = shown;
+  // Rows are named by their first text column, or the first column if there is none.
+  const label = Math.max(0, page.columns.findIndex((c) => c.type === 'TEXT'));
+  const names = (rows: Cell[][]) => rows.map((r) => r[label] ?? '–').join(', ');
+  const news = turnover(shown.wave ? shown.delta : null);
+  const short = news && news.entered.length <= 2 && news.left.length <= 2 ? news : null;
   return (
     <section className="pane result" aria-label="Ergebnis">
       <div className="pane-head">
@@ -48,6 +53,13 @@ export function ResultPane({ state }: { state: State }) {
           {plural(page.total, 'Zeile', 'Zeilen')}
           {page.total > page.rows.length && `, die ersten ${page.rows.length} sind zu sehen`}
         </span>
+        {short && short.entered.length + short.left.length > 0 && (
+          <span className="turnover" data-testid="turnover">
+            {short.entered.length > 0 && <>Neu: {names(short.entered)}</>}
+            {short.entered.length > 0 && short.left.length > 0 && '. '}
+            {short.left.length > 0 && <>Raus: {names(short.left)}</>}
+          </span>
+        )}
       </div>
       {page.rows.length === 0 ? (
         <p className="quiet">Das Ergebnis ist leer. Sobald eine Zeile passt, steht sie hier.</p>

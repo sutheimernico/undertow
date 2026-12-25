@@ -12,7 +12,7 @@ export function Actions({ state }: { state: State }) {
   const off = state.phase !== 'ready' || state.busy !== null;
   return (
     <div className="actions">
-      {state.scenario && (
+      {state.scenario && state.scenario.actions.length > 0 && (
         <>
           <h2>Ändere etwas</h2>
           <div className="moves">

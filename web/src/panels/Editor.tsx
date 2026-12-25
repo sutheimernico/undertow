@@ -128,7 +128,7 @@ export function Editor({ state }: { state: State }) {
           </div>
         ) : (
           !dirty ? (
-            <p className="live">{state.view ? 'Diese View läuft gerade.' : 'Hier ist noch keine Abfrage.'}</p>
+            <p className="live">{state.view ? 'Läuft gerade. Schreib ruhig dein eigenes SQL rein.' : 'Hier ist noch keine Abfrage.'}</p>
           ) : (
           <button type="button" className="button strong" disabled={ state.phase !== 'ready' || state.busy !== null} onClick={() => void session.submit()}>
             SQL ausführen

@@ -39,13 +39,13 @@ export function Comparison({ state }: { state: State }) {
           <dt>
             Nur die Änderung
             <Info label="Nur die Änderung">
-              Alle orangen Zahlen im Bild zusammen: geänderte Zeilen der Tabelle und alles, was die Schritte danach gelesen oder nachgeschlagen haben. Läuft eine Zeile durch fünf Schritte, zählt sie fünfmal.
+              Alle orangen Zahlen im Bild zusammen: geänderte Zeilen der Tabelle und alles, was die Schritte danach gelesen oder nachgeschlagen haben. Läuft eine Zeile durch fünf Schritte, zählt sie fünfmal. Steht eine Suche dabei: So lange hat das UPDATE oder DELETE in der ganzen Tabelle nach seinen Zeilen gesucht. Die zählen hier nicht mit.
             </Info>
           </dt>
           <dd data-testid="touched">{count(last.touched)}</dd>
           <dd className="unit">
             Zeilen{last.touched > 0 && `, ${duration(last.ms)}`}
-            {last.search > 1 && last.search > last.ms && `. Vorher ${duration(last.search)} Suche in der ganzen Tabelle, nicht mitgezählt`}
+            {last.search > 1 && last.search > last.ms && `, dazu ${duration(last.search)} Suche`}
           </dd>
         </div>
         <div>

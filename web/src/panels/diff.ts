@@ -32,3 +32,14 @@ export function pair(delta: Delta | null): Map<string, Change> {
 }
 
 export const lookup = (changes: Map<string, Change>, cells: Cell[]) => changes.get(key(cells));
+
+/** Rows that entered or left a result without a counterpart on the other side. Null if the sample is incomplete. */
+export function turnover(delta: Delta | null): { entered: Cell[][]; left: Cell[][] } | null {
+  if (!delta || delta.plus + delta.minus > delta.rows.length) return null;
+  const changes = pair(delta);
+  const entered = delta.rows.flatMap(([w, cells]) => (w > 0 && lookup(changes, cells)?.isNew ? [cells] : []));
+  const swapped: Delta = { ...delta, rows: delta.rows.map(([w, cells]) => [-w, cells]) };
+  const gone = pair(swapped);
+  const left = swapped.rows.flatMap(([w, cells]) => (w > 0 && lookup(gone, cells)?.isNew ? [cells] : []));
+  return { entered, left };
+}

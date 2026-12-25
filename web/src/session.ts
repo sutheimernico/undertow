@@ -202,7 +202,7 @@ export class Session {
       return this.#run(async () => {
         const { scenario } = this.#state;
         if (!(await this.#apply(sql)) || !this.#state.view) return;
-        if (sql.trim() !== scenario?.script.trim()) this.#set({ scenario: own(sql, this.#state.view) });
+        if (sql.trim() !== scenario?.script.trim()) this.#set({ scenario: own(sql, this.#state.view, this.#read()) });
       }, 'Baut die View');
     }
     return this.change('Eigenes SQL', sql, { lift: true, fromEditor: true });
@@ -226,9 +226,17 @@ export class Session {
     const view = query ? 'abfrage' : (viewNames(sql).at(-1) ?? null);
     this.#set({ applied: script, view, error: null, selected: null, recomputeMs: null, log: [] });
     await this.#refresh();
+    // Start from the top of a table this view reads, without the marks of earlier changes.
+    const { table } = this.#state;
+    const read = this.#read();
+    const next = read.find((name) => name === table?.name) ?? read[0];
+    if (table && next) await this.#openTable(next);
     await this.#measure();
     return true;
   }
+
+  /** Base tables below the current view. */
+  #read = () => this.#state.items.flatMap((i) => (i.size === 'table' && i.relation ? [i.relation.name] : []));
 
   #fail(error: EngineError): boolean {
     this.#set({ error: translate(error) });

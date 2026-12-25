@@ -71,6 +71,9 @@ test('an action shows the row it changed, in the table it changed', async ({ pag
   // More rows than the engine sends along: the first ones still come into view.
   await page.getByRole('button', { name: 'Top 10 Kunden' }).click();
   await expect(source(page).locator('tbody tr').first().locator('td').nth(3)).toHaveText(/.+storniert$/);
+  await expect(page.getByTestId('turnover')).toHaveText(/^Neu: .+\. Raus: .+/);
+  await page.getByRole('button', { name: 'Kunden ohne Bestellung' }).click();
+  await expect(page.getByTestId('turnover')).toHaveText(/^Raus: .+/);
 });
 
 test('editing a cell moves the matching sum by exactly that amount', async ({ page }) => {

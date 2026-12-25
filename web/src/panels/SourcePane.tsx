@@ -24,7 +24,7 @@ function EditableCell({ row, column, index, table, keyName }: { row: TableRow; c
 
   if (draft !== null) {
     return (
-      <td className="editing">
+      <td className={isNumeric(column.type) && !isId(column.name) ? 'editing number' : 'editing'}>
         <input
           // biome-ignore lint: the field appears because the person just asked to edit this cell
           autoFocus

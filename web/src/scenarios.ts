@@ -146,7 +146,7 @@ ORDER BY k.id`,
   {
     id: 'extremes',
     title: 'Kleinster und größter Posten',
-    question: 'Der größte Posten wird gelöscht. Was ist jetzt der größte?',
+    question: 'Die größten Posten werden gelöscht. Was ist jetzt der größte?',
     view: 'spannweite',
     script: `CREATE OR REPLACE VIEW spannweite AS
 SELECT warengruppe,
@@ -159,7 +159,7 @@ GROUP BY warengruppe
 ORDER BY groesster DESC`,
     actions: [
       {
-        label: 'Größten Posten löschen',
+        label: 'Größte Posten löschen',
         sql: async (peek) => {
           const max = first(await peek('spannweite', 1), 'groesster');
           return max && `DELETE FROM positionen WHERE menge * preis = ${max}`;
@@ -199,7 +199,7 @@ ORDER BY monat`,
   {
     id: 'stacked',
     title: 'View auf View',
-    question: 'Die untere View rechnet, die obere bekommt nur noch deren Änderung.',
+    question: 'kundenumsatz rechnet. groessenklassen bekommt nur noch die Änderung.',
     view: 'groessenklassen',
     script: `CREATE OR REPLACE VIEW kundenumsatz AS
 SELECT b.kunde_id, SUM(menge * preis) AS umsatz
@@ -237,12 +237,32 @@ COMMIT`;
   },
 ];
 
-/** A query of the reader's own. The actions of the first scenario fit, because they only touch base tables. */
-export const own = (script: string, view: string): Scenario => ({
+/** One change per table, for queries of the reader's own. */
+const GENERAL: Record<string, Action | undefined> = {
+  positionen: SCENARIOS[0]?.actions[0],
+  bestellungen: {
+    label: 'Eine Bestellung stornieren',
+    sql: async (peek) => {
+      const open = (await peek('bestellungen')).rows.find((r) => r[3] !== 'storniert');
+      return open ? `UPDATE bestellungen SET status = 'storniert' WHERE id = ${open[0]}` : null;
+    },
+  },
+  kunden: SCENARIOS[0]?.actions[1],
+  produkte: {
+    label: 'Ein Produkt teurer machen',
+    sql: async (peek) => {
+      const id = first(await peek('produkte', 1), 'id');
+      return id && `UPDATE produkte SET preis = preis + 10 WHERE id = ${id}`;
+    },
+  },
+};
+
+/** A query of the reader's own, with the changes that can reach it: `tables` are the ones it reads. */
+export const own = (script: string, view: string, tables: string[]): Scenario => ({
   id: 'own',
   title: 'Deine Abfrage',
   question: 'Deine Abfrage. Ändere etwas und schau, was davon ankommt.',
   view,
   script,
-  actions: SCENARIOS[0]?.actions ?? [],
+  actions: Object.entries(GENERAL).flatMap(([table, action]) => (action && tables.includes(table) ? [action] : [])),
 });

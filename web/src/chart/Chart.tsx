@@ -98,6 +98,15 @@ export function Chart({ state }: { state: State }) {
     return { ...placed, width, height };
   }, [items, size, vertical, least, tall, needed]);
 
+  // A graph wider than its frame fades out at the edge until it is scrolled to the end.
+  const scroller = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  const look = () => {
+    const box = scroller.current;
+    setMore(box !== null && box.scrollWidth - box.clientWidth - box.scrollLeft > 4);
+  };
+  useLayoutEffect(look, [chart.width, size.width]);
+
   // Depth lines follow the structure and the order of magnitude of the state, not every single row.
   const shape = `${chart.width}x${chart.height} ${items.map((i) => `${i.id}:${Math.round(Math.log10(i.held + 1) * 8)}`).join()}`;
   // oxlint-disable-next-line react-hooks/exhaustive-deps
@@ -119,8 +128,8 @@ export function Chart({ state }: { state: State }) {
   }, [wave, still]);
 
   return (
-    <div className="chart" ref={frame} data-testid="chart" style={needed ? { height: needed } : undefined}>
-      <div className="scroller">
+    <div className="chart" ref={frame} data-testid="chart" data-empty={items.length === 0 || undefined} data-still={still || undefined} style={needed ? { height: needed } : undefined}>
+      <div className="scroller" ref={scroller} onScroll={look} data-more={more || undefined}>
       <div className="paper" style={{ width: chart.width, height: chart.height }}>
       <canvas ref={depth} className="layer" aria-hidden="true" />
       <svg className="layer" aria-hidden="true" width={chart.width} height={chart.height}>

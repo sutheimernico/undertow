@@ -41,7 +41,7 @@ export function Header({ state }: { state: State }) {
         </select>
       </label>
       <Info label="undertow">
-        Eine SQL-Engine, die bei einer Änderung nur die Änderung rechnet. Sie läuft komplett in diesem Browser, nichts geht ins Netz.
+        Läuft komplett in diesem Browser, nichts geht ins Netz.
       </Info>
     </header>
   );

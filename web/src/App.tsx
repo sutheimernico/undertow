@@ -39,10 +39,10 @@ export function App() {
           </div>
           <ul className="key" aria-label="Legende">
             <li className="key-touched">
-              <b>12</b> gerade angefasst
+              <b>Zahl</b> gerade angefasst
             </li>
             <li>
-              <em>1.200</em> gespeicherte Zeilen
+              <em>Zahl</em> gespeicherte Zeilen
             </li>
             <li>
               <svg viewBox="0 0 16 16" aria-hidden="true">
