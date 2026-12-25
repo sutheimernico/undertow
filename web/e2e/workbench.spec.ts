@@ -97,6 +97,8 @@ test('keyboard: Ctrl+Enter runs the editor', async ({ page }) => {
   await type(page, 'SELECT segment, COUNT(*) AS n FROM kunden GROUP BY segment');
   await page.keyboard.press('Control+Enter');
   await expect(result(page).locator('tbody tr')).toHaveCount(3);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Deine Abfrage');
+  await expect(page.locator('[aria-current=true]')).toHaveCount(0);
 });
 
 test('clicking an operator shows its last delta and its state', async ({ page }) => {

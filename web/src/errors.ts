@@ -82,6 +82,13 @@ const MESSAGES: [RegExp, string][] = [
   [/^`(.+)` is a view and cannot be changed directly$/, '„$1“ ist eine View, die lässt sich nicht direkt ändern'],
   [/^`(.+)` must not be NULL$/, '„$1“ darf nicht leer sein'],
   [/^(.+) does not fit `(.+)` \((.+)\)$/, '$1 passt nicht in „$2“ ($3)'],
+  [/^(.+) does not fit (.+)$/, '$1 passt nicht in $2'],
+  [/^A date is outside/, 'Das Datum liegt außerhalb der Jahre -9999 bis 9999'],
+  [/^A calculated row is longer/, 'Eine berechnete Zeile wird länger als 1 MB'],
+  [/^The same row comes up/, 'Dieselbe Zeile käme über eine Billion Mal vor'],
+  [/^`(.+)` cannot be replaced by a query/, '„$1“ kann nicht durch eine Abfrage ersetzt werden, die „$1“ selbst liest'],
+  [/^Column `(.+)` is listed twice$/, 'Die Spalte „$1“ steht zweimal da'],
+  [/^A subquery inside a subquery/, 'Eine Unterabfrage in einer Unterabfrage kommt nur an die Spalten direkt um sie herum'],
   [/^`(.+)` already has a row with (.+)$/, 'In „$1“ gibt es schon eine Zeile mit $2'],
   [/^A row may hold at most/, 'Die Zeile ist zu lang'],
   [/more than 38 (digits|decimal places)/, 'Die Zahl hat mehr als 38 Stellen'],
@@ -98,6 +105,8 @@ const MESSAGES: [RegExp, string][] = [
 ];
 
 const HINTS: [RegExp, string][] = [
+  [/^The transaction was rolled back/, 'Die ganze Transaktion ist zurückgenommen.'],
+  [/^Use another name for the new view/, 'Gib der neuen View einen anderen Namen.'],
   [/^Did you mean `(.+)` instead of `(.+)`\?$/, 'Meinst du $1 statt „$2“?'],
   [/^Did you mean `(.+)`\?$/, 'Meinst du „$1“?'],
   [/^`(.+)` is a keyword/, '„$1“ ist ein SQL-Wort. Als Name in Anführungszeichen setzen: "$1"'],

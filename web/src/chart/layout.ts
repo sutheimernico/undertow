@@ -37,6 +37,7 @@ export interface Layout {
   items: Item[];
   edges: Edge[];
   layers: number;
+  lanes: number;
   width: number;
   height: number;
   vertical: boolean;
@@ -46,6 +47,8 @@ const CAPTION = 128;
 
 /** Room each symbol needs along the flow, in px. */
 const ALONG: Record<Size, number> = { table: 136, major: 132, index: 70, minor: 34, result: 150 };
+/** What a symbol needs at the very least before it runs into the next one. */
+const RIGID: Record<Size, number> = { table: 104, major: 78, index: 46, minor: 18, result: 140 };
 const ALONG_VERTICAL: Record<Size, number> = { table: 74, major: 92, index: 56, minor: 28, result: 74 };
 
 const sizeOf = (node: GraphNode, last: boolean): Size => {
@@ -117,7 +120,7 @@ export const touchedRows = (items: Item[]) => items.reduce((sum, i) => sum + (i.
 export function layout(items: Item[], width: number, height: number, vertical: boolean): Layout {
   const byId = new Map(items.map((i) => [i.id, i]));
   const sink = items.at(-1);
-  const empty: Layout = { items, edges: [], layers: 0, width, height, vertical };
+  const empty: Layout = { items, edges: [], layers: 0, lanes: 0, width, height, vertical };
   if (!sink) return empty;
 
   // Items are listed producers first within a view, but tables of upper views come late; iterate until stable.
@@ -150,19 +153,18 @@ export function layout(items: Item[], width: number, height: number, vertical: b
   };
   place(sink);
 
-  const sizes = vertical ? ALONG_VERTICAL : ALONG;
-  const columns = Array.from({ length: layers }, (_, layer) =>
-    Math.max(...items.filter((i) => i.layer === layer).map((i) => sizes[i.size])),
-  );
+  const columnsFor = (sizes: Record<Size, number>) =>
+    Array.from({ length: layers }, (_, layer) => Math.max(...items.filter((i) => i.layer === layer).map((i) => sizes[i.size])));
+  const total = (widths: number[]) => widths.reduce((a, b) => a + b, 0);
+  let columns = columnsFor(vertical ? ALONG_VERTICAL : ALONG);
   const available = vertical ? height : width;
-  // The outer boxes are as wide as their names; only the water between them can shrink.
-  const outer = layers > 1 ? (columns[0] ?? 0) + (columns.at(-1) ?? 0) : 0;
-  const inner = columns.reduce((a, b) => a + b, 0) - outer;
-  if (!vertical && inner + outer > available && inner > 0) {
-    const shrink = Math.max(0.4, (available - outer) / inner);
-    for (let i = 1; i < columns.length - 1; i++) columns[i] = (columns[i] ?? 0) * shrink;
+  if (!vertical && total(columns) > available) {
+    // Boxes and symbols keep their size; only the water between them can shrink.
+    const rigid = columnsFor(RIGID);
+    const share = Math.max(0, (available - total(rigid)) / (total(columns) - total(rigid)));
+    columns = columns.map((full, i) => (rigid[i] ?? 0) + (full - (rigid[i] ?? 0)) * share);
   }
-  const natural = columns.reduce((a, b) => a + b, 0);
+  const natural = total(columns);
   // On paper that is too wide the symbols spread, but not until they lose touch with each other.
   const stretch = vertical ? Math.max(1, available / natural) : Math.min(1.45, available / natural);
   let position = Math.max(0, (available - natural * stretch) / 2);
@@ -188,16 +190,18 @@ export function layout(items: Item[], width: number, height: number, vertical: b
       return from ? [{ id: `${id}>${to.id}#${i}`, from, to, delta: from.delta }] : [];
     }),
   );
-  return { ...empty, edges, layers };
+  return { ...empty, edges, layers, lanes };
 }
 
-/** Height a vertical chart needs. */
-export const verticalHeight = (items: Item[], width: number) => {
-  const probe = layout(items.map((i) => ({ ...i })), width, 1, true);
+/** Smallest paper on which nothing collides, as [width, height]. Bigger graphs scroll. */
+export function smallest(items: Item[], vertical: boolean): [number, number] {
+  const probe = layout(items.map((i) => ({ ...i })), 1, 1, vertical);
+  const sizes = vertical ? ALONG_VERTICAL : RIGID;
   const columns = new Map<number, number>();
-  for (const i of probe.items) columns.set(i.layer, Math.max(columns.get(i.layer) ?? 0, ALONG_VERTICAL[i.size]));
-  return [...columns.values()].reduce((a, b) => a + b, 0);
-};
+  for (const i of probe.items) columns.set(i.layer, Math.max(columns.get(i.layer) ?? 0, sizes[i.size]));
+  const flow = [...columns.values()].reduce((a, b) => a + b, 0);
+  return vertical ? [probe.lanes * 112, flow] : [flow, probe.lanes * 88];
+}
 
 export type Point = [number, number];
 

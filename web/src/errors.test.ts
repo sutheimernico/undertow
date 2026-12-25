@@ -13,6 +13,12 @@ beforeAll(async () => {
 });
 
 const BROKEN = [
+  'SELECT CAST(123.45 AS DECIMAL(3,2))',
+  "SELECT DATE '9999-12-31' + 400",
+  'CREATE OR REPLACE VIEW v AS SELECT * FROM v WHERE id > 1',
+  'INSERT INTO kunden (id, id) VALUES (1, 2)',
+  'SELECT * FROM kunden k WHERE EXISTS (SELECT 1 FROM produkte WHERE k.id IN (SELECT id FROM bestellungen))',
+  'SELECT count(*) FROM bestellungen a, bestellungen b, bestellungen c, bestellungen d, bestellungen e, bestellungen f, bestellungen g',
   'SELCT * FROM kunden',
   'SELECT * FORM kunden',
   'SELECT FROM kunden',

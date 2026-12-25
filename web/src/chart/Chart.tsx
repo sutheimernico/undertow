@@ -3,7 +3,7 @@ import { count, short } from '../format';
 import { type State, session } from '../session';
 import { drawContours } from './contours';
 import { Glyph } from './Glyph';
-import { type Item, curve, layout, path, verticalHeight } from './layout';
+import { type Item, curve, layout, path, smallest } from './layout';
 import { play, timing } from './wave';
 
 /** How long a change travels from table to result. Slower than the engine by a factor of a thousand, on purpose. */
@@ -81,21 +81,25 @@ export function Chart({ state }: { state: State }) {
   }, []);
 
   const vertical = size.width < NARROW;
-  const needed = useMemo(() => (vertical && size.width ? verticalHeight(items, size.width) + PADDING * 2 + HEADING : null), [items, vertical, size.width]);
+  const [least, tall] = useMemo(() => smallest(items, vertical).map((n) => n + PADDING * 2) as [number, number], [items, vertical]);
+  // The downward chart is as long as it needs to be, the sideways one fills its frame.
+  const needed = vertical ? tall + HEADING : null;
   const chart = useMemo(() => {
-    const placed = layout(items, size.width - PADDING * 2, (needed === null ? size.height : needed - HEADING) - PADDING * 2, vertical);
+    const width = Math.max(size.width, least);
+    const height = needed ?? Math.max(size.height, tall);
+    const placed = layout(items, width - PADDING * 2, height - (needed === null ? 0 : HEADING) - PADDING * 2, vertical);
     for (const item of placed.items) {
       item.x += PADDING;
       item.y += PADDING + (needed === null ? 0 : HEADING);
     }
-    return { ...placed, width: size.width, height: needed ?? size.height };
-  }, [items, size, vertical, needed]);
+    return { ...placed, width, height };
+  }, [items, size, vertical, least, tall, needed]);
 
   // Depth lines follow the structure and the order of magnitude of the state, not every single row.
   const shape = `${chart.width}x${chart.height} ${items.map((i) => `${i.id}:${Math.round(Math.log10(i.held + 1) * 8)}`).join()}`;
   // oxlint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!depth.current || !chart.width || !items.length) return;
+    if (!depth.current || !size.width || !items.length) return;
     const style = getComputedStyle(document.documentElement);
     drawContours(depth.current, chart, { tint: style.getPropertyValue('--shoal'), line: style.getPropertyValue('--contour') });
   }, [shape]);
@@ -113,6 +117,8 @@ export function Chart({ state }: { state: State }) {
 
   return (
     <div className="chart" ref={frame} data-testid="chart" style={needed ? { height: needed } : undefined}>
+      <div className="scroller">
+      <div className="paper" style={{ width: chart.width, height: chart.height }}>
       <canvas ref={depth} className="layer" aria-hidden="true" />
       <svg className="layer" aria-hidden="true" width={chart.width} height={chart.height}>
         {chart.edges.map((edge) => {
@@ -135,7 +141,9 @@ export function Chart({ state }: { state: State }) {
         })}
       </svg>
       <canvas ref={motion} className="layer" aria-hidden="true" />
-      {chart.width > 0 && chart.items.map((item) => <Symbol key={item.id} item={item} at={time.at(item.layer)} wave={wave} vertical={vertical} />)}
+      {size.width > 0 && chart.items.map((item) => <Symbol key={item.id} item={item} at={time.at(item.layer)} wave={wave} vertical={vertical} />)}
+      </div>
+      </div>
       {items.length > 0 && (
         <h2 className="chart-name">
           Wake <small>Der Weg der letzten Änderung</small>

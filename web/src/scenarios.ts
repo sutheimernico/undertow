@@ -1,4 +1,4 @@
-import { quote } from './format';
+import { quote } from './format.ts';
 import type { Cell, Page } from './engine/types';
 
 /** Reads the current rows of a view or table. */
@@ -232,3 +232,13 @@ COMMIT`;
     ],
   },
 ];
+
+/** A query of the reader's own. The actions of the first scenario fit, because they only touch base tables. */
+export const own = (script: string, view: string): Scenario => ({
+  id: 'own',
+  title: 'Deine Abfrage',
+  question: 'Deine Abfrage. Ändere etwas und schau, was davon ankommt.',
+  view,
+  script,
+  actions: SCENARIOS[0]?.actions ?? [],
+});

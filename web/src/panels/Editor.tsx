@@ -1,4 +1,4 @@
-import { autocompletion, completionKeymap } from '@codemirror/autocomplete';
+import { autocompletion, completeFromList, completionKeymap } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { StandardSQL, sql } from '@codemirror/lang-sql';
 import { HighlightStyle, bracketMatching, syntaxHighlighting } from '@codemirror/language';
@@ -76,7 +76,11 @@ export function Editor({ state }: { state: State }) {
 
   useEffect(() => {
     const names = Object.fromEntries([...schema.tables, ...schema.views].map((r) => [r.name, r.columns.map((c) => c.name)]));
-    view.current?.dispatch({ effects: language.reconfigure(sql({ dialect: StandardSQL, schema: names, upperCaseKeywords: true })) });
+    view.current?.dispatch({ effects: language.reconfigure([
+        sql({ dialect: StandardSQL, schema: names, upperCaseKeywords: true }),
+        // The library offers columns only after "table."; most queries here name them directly.
+        StandardSQL.language.data.of({ autocomplete: completeFromList([...new Set(Object.values(names).flat())]) }),
+      ]) });
   }, [schema.tables, schema.views]);
 
   useEffect(() => {

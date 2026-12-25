@@ -4,6 +4,7 @@
 # Usage: scripts/mutation-check.sh [FIRST LAST] runs a part of the list and appends to the result.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
 root=$PWD
 work=$root/target/mutants
 mkdir -p "$work/crates" results
@@ -29,7 +30,7 @@ text = open(source).read()
 assert text.count(old) >= 1, f"mutation no longer applies: {old}"
 open(target, "w").write(text.replace(old, new, 1))
 P
-  (cd "$work" && cargo build -q -j "$jobs" -p difftest 2>/dev/null)
+  (cd "$work" && cargo build -q -j "$jobs" -p difftest)
   # 1 = wrong result, 3 = the engine ran over its limits: both are caught. 2 = DuckDB gave up, which says nothing about
   # the planted bug, so it counts as neither.
   code=0

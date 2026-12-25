@@ -1,4 +1,4 @@
-/** Screenshots of the less common states and a film strip of one change: `node e2e/states.ts <folder> [url]`. */
+/** Screenshots of the less common states and a film strip of one change: `node e2e/states.ts <folder> [url] [names]`. */
 import { mkdirSync } from 'node:fs';
 import { type Page, chromium } from '@playwright/test';
 
@@ -12,7 +12,7 @@ const states: [string, (page: Page) => Promise<unknown>][] = [
   [
     'inspector-state',
     async (p) => {
-      await p.locator('.symbol[data-kind=join]').first().click();
+      await p.locator('.symbol[data-kind=index]').first().click();
       await p.getByRole('tab', { name: 'Merkt sich' }).click();
     },
   ],
@@ -49,8 +49,10 @@ async function run(page: Page, sql: string) {
   await page.keyboard.press('Control+Enter');
 }
 
+const only = process.argv[4]?.split(',');
 for (const [width, height] of [[1440, 900], [390, 844]] as const) {
   for (const [name, act] of states) {
+    if (only && !only.includes(name)) continue;
     const page = await browser.newPage({ viewport: { width, height }, locale: 'de-DE' });
     page.on('pageerror', (e) => console.log(width, name, e.message));
     await page.goto(url);
@@ -67,14 +69,17 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
   }
 }
 
-// Stepping the animations by hand gives exact frames, however slow this machine is.
+// Stepping both clocks by hand gives exact frames, however slow this machine is: CSS animations through the browser,
+// the canvas through the faked requestAnimationFrame.
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
 await page.goto(url);
 await page.getByTestId('touched').waitFor({ timeout: 60_000 });
 await page.waitForTimeout(2500);
 await page.clock.install();
+await page.clock.pauseAt(Date.now() + 5000);
+const count = await page.locator('.log summary').count();
 await page.getByRole('button', { name: 'Eine Menge erhöhen' }).click();
-await page.locator('.moving').first().waitFor({ state: 'attached' });
+await page.waitForFunction((n) => document.querySelectorAll('.log summary').length >= n && document.getAnimations().length > 3, count);
 for (let ms = 0; ms <= 1500; ms += 125) {
   await page.evaluate((at) => {
     for (const a of document.getAnimations()) {
@@ -83,5 +88,6 @@ for (let ms = 0; ms <= 1500; ms += 125) {
     }
   }, ms);
   await page.locator('.water').screenshot({ path: `${folder}/film-${String(ms).padStart(4, '0')}.png` });
+  await page.clock.runFor(125);
 }
 await browser.close();

@@ -3,7 +3,7 @@ import { type Item, connect, touchedRows } from './chart/layout';
 import { Client, EngineFailure } from './engine/client';
 import type { Cell, Column, EngineError, Executed, Failed, Graph, Page, Schema, TableInfo } from './engine/types';
 import { type GermanError, translate } from './errors';
-import { type Action, SCENARIOS, type Scenario } from './scenarios';
+import { type Action, SCENARIOS, type Scenario, own } from './scenarios';
 import { type Sizes, Stream } from './stream';
 
 export type Speed = 'slow' | 'fast' | 'max';
@@ -199,7 +199,11 @@ export class Session {
     const { sql } = this.#state;
     if (!sql.trim()) return;
     if (isQuery(sql) || viewNames(sql).length > 0) {
-      return this.#run(() => this.#apply(sql), 'Baut die View');
+      return this.#run(async () => {
+        const { scenario } = this.#state;
+        if (!(await this.#apply(sql)) || !this.#state.view) return;
+        if (sql.trim() !== scenario?.script.trim()) this.#set({ scenario: own(sql, this.#state.view) });
+      }, 'Baut die View');
     }
     return this.change('Eigenes SQL', sql, true);
   }
