@@ -1,4 +1,4 @@
-import { autocompletion, completeFromList, completionKeymap } from '@codemirror/autocomplete';
+import { autocompletion, closeCompletion, completeFromList, completionKeymap } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { StandardSQL, sql } from '@codemirror/lang-sql';
 import { HighlightStyle, bracketMatching, syntaxHighlighting } from '@codemirror/language';
@@ -26,7 +26,7 @@ const mark = StateField.define({
 
 const highlight = HighlightStyle.define([
   { tag: tags.keyword, color: '#0f5c86', fontWeight: '500' },
-  { tag: [tags.string, tags.number, tags.bool, tags.null], color: '#7a3f86' },
+  { tag: [tags.string, tags.number, tags.bool, tags.null], color: '#0d6b62' },
   { tag: tags.comment, color: '#5a7488', fontStyle: 'italic' },
 ]);
 
@@ -39,7 +39,8 @@ export function Editor({ state }: { state: State }) {
 
   useEffect(() => {
     if (!host.current) return;
-    const submit = () => {
+    const submit = (editor: EditorView) => {
+      closeCompletion(editor);
       void session.submit();
       return true;
     };
@@ -126,10 +127,14 @@ export function Editor({ state }: { state: State }) {
             )}
           </div>
         ) : (
-          <button type="button" className="button strong" disabled={!dirty || state.phase !== 'ready' || state.busy !== null} onClick={() => void session.submit()}>
-            {dirty ? 'SQL ausführen' : 'View ist live'}
-            {dirty && <kbd>{navigator.platform.startsWith('Mac') ? '⌘' : 'Strg'} ↵</kbd>}
+          !dirty ? (
+            <p className="live">{state.view ? 'Diese View läuft gerade.' : 'Hier ist noch keine Abfrage.'}</p>
+          ) : (
+          <button type="button" className="button strong" disabled={ state.phase !== 'ready' || state.busy !== null} onClick={() => void session.submit()}>
+            SQL ausführen
+            <kbd>{navigator.platform.startsWith('Mac') ? '⌘' : 'Strg'} ↵</kbd>
           </button>
+          )
         )}
       </div>
     </div>

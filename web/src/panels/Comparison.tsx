@@ -2,7 +2,7 @@ import { count, duration } from '../format';
 import type { State } from '../session';
 import { Info } from './Info';
 
-/** "10.700-mal weniger", with two significant digits: more would pretend precision. */
+/** "10.700-mal so viele", with two significant digits: more would pretend precision. */
 export function factor(small: number, large: number): string {
   const f = large / Math.max(1, small);
   if (f < 10) return f.toLocaleString('de-DE', { maximumSignificantDigits: 2 });
@@ -12,7 +12,8 @@ export function factor(small: number, large: number): string {
 export function verdict(touched: number, base: number): { text: string; loses: boolean } {
   if (touched === 0) return { text: 'Die Änderung betrifft diese View nicht.', loses: false };
   if (touched > base) return { text: `Hier verliert undertow: ${factor(base, touched)}-mal so viele Zeilen wie beim Neurechnen.`, loses: true };
-  return { text: `${factor(touched, base)}-mal weniger Zeilen als beim Neurechnen.`, loses: false };
+  if (base < touched * 1.5) return { text: 'Kein Vorteil: Neu rechnen liest etwa genauso viele Zeilen.', loses: false };
+  return { text: `Neu rechnen liest ${factor(touched, base)}-mal so viele Zeilen.`, loses: false };
 }
 
 export function Comparison({ state }: { state: State }) {
@@ -37,13 +38,13 @@ export function Comparison({ state }: { state: State }) {
           <dt>
             Nur die Änderung
             <Info label="Nur die Änderung">
-              Zeilen, die alle Operatoren für die letzte Änderung gelesen oder nachgeschlagen haben. Läuft eine Zeile durch fünf Operatoren, zählt sie fünfmal.
+              Alle orangen Zahlen im Bild zusammen: geänderte Zeilen der Tabelle und alles, was die Schritte danach gelesen oder nachgeschlagen haben. Läuft eine Zeile durch fünf Schritte, zählt sie fünfmal.
             </Info>
           </dt>
           <dd data-testid="touched">{count(last.touched)}</dd>
           <dd className="unit">
             Zeilen{last.touched > 0 && `, ${duration(last.ms)}`}
-            {last.search > 1 && last.search > last.ms && `, davor ${duration(last.search)} Suche nach den Zeilen`}
+            {last.search > 1 && last.search > last.ms && `. Vorher ${duration(last.search)} Suche in der ganzen Tabelle, nicht mitgezählt`}
           </dd>
         </div>
         <div>

@@ -205,7 +205,7 @@ export class Session {
         if (sql.trim() !== scenario?.script.trim()) this.#set({ scenario: own(sql, this.#state.view) });
       }, 'Baut die View');
     }
-    return this.change('Eigenes SQL', sql, true);
+    return this.change('Eigenes SQL', sql, { lift: true, fromEditor: true });
   }
 
   async #apply(sql: string): Promise<boolean> {
@@ -246,7 +246,7 @@ export class Session {
     this.#set({ recomputeMs: total });
   }
 
-  async #refresh(): Promise<void> {
+  async #refresh(lift = false): Promise<void> {
     const schema = await this.#client.call<Schema>('schema');
     const { view } = this.#state;
     if (!view) return;
@@ -260,7 +260,7 @@ export class Session {
     await collect(view);
     const result = await this.#client.call<Page>('rows', `${view}\n0\n200`);
     this.#set({ schema, items: connect(graphs), base: graphs.at(-1)?.base_rows ?? 0, result });
-    await this.#refreshTable();
+    await this.#refreshTable(lift);
   }
 
   // --- changes ---
@@ -269,10 +269,11 @@ export class Session {
     const sql = await this.#run(() =>
       action.sql((name, limit = 100) => this.#client.call<Page>('rows', `${name}\n0\n${limit}`)),
     );
-    if (sql) return this.change(action.label, sql);
+    if (sql) return this.change(action.label, sql, { lift: true });
   }
 
-  change(title: string, sql: string, fromEditor = false): Promise<EngineError | null> {
+  /** `lift` opens the changed table with the changed rows on top. Not for edits in place: the row would jump away. */
+  change(title: string, sql: string, { lift = false, fromEditor = false } = {}): Promise<EngineError | null> {
     return this.#run(async () => {
       const reply = await this.#client.call<Executed | Failed>('execute', sql);
       if (!reply.ok) {
@@ -280,7 +281,10 @@ export class Session {
         return translate(reply.error);
       }
       if (fromEditor) this.#set({ error: null });
-      await this.#refresh();
+      const changed = this.#state.schema.tables.filter((t) => reply.changed?.includes(t.name)).map((t) => t.name);
+      const target = changed.at(-1);
+      if (lift && target && !changed.includes(this.#state.table?.name ?? '')) await this.#openTable(target);
+      await this.#refresh(lift);
       this.#record(title, sql, reply.ms - reply.search_ms, reply.search_ms);
       return null;
     }, 'Rechnet die Änderung').then((error) => error ?? null);
@@ -360,22 +364,24 @@ export class Session {
   }
 
   /** Brings the visible rows up to date; new rows of the last change come in on top. */
-  async #refreshTable() {
+  async #refreshTable(lift: boolean) {
     const { table, items } = this.#state;
     if (!table) return;
     if (!table.editable) return this.#openTable(table.name);
     const known = new Set(table.rows.map((r) => r.id));
     const delta = items.find((i) => i.relation?.name === table.name)?.delta;
-    const added = (delta?.rows ?? []).flatMap(([w, cells]) => (w > 0 && cells[0] && !known.has(cells[0]) ? [cells[0]] : []));
-    const removed = new Set((delta?.rows ?? []).flatMap(([w, cells]) => (w < 0 && cells[0] ? [cells[0]] : [])));
-    const fresh = new Set(added.filter((id) => !removed.has(id)));
-    const ids = [...fresh, ...table.rows.map((r) => r.id)].slice(0, SHOWN + 10);
+    const rowsOf = (sign: number) => new Map((delta?.rows ?? []).flatMap(([w, cells]): [string, Cell[]][] => (w * sign > 0 && cells[0] ? [[cells[0], cells]] : [])));
+    const [added, removed] = [rowsOf(1), rowsOf(-1)];
+    const fresh = new Set([...added.keys()].filter((id) => !removed.has(id)));
+    // A change to the whole table is visible anyway; lifting its first rows would only shuffle them.
+    const lifted = lift && added.size <= 10 ? [...added.keys()] : [...fresh].filter((id) => !known.has(id));
+    const ids = [...new Set([...lifted, ...table.rows.map((r) => r.id)])].slice(0, SHOWN + 10);
     const page = await this.#client.call<{ total: number; rows: (Cell[] | null)[] }>('find', `${table.name}\n${ids.join(',')}`);
     const before = new Map(table.rows.map((r) => [r.id, r.cells]));
     const rows = ids.flatMap((id, i): TableRow[] => {
       const cells = page.rows[i];
       if (!cells) return [];
-      const old = before.get(id);
+      const old = removed.get(id) ?? before.get(id);
       const changed = new Map(cells.flatMap((c, k): [number, Cell][] => (old && old[k] !== c ? [[k, old[k] ?? null]] : [])));
       return [{ id, cells, changed, fresh: fresh.has(id) }];
     });

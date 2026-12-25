@@ -1,5 +1,6 @@
 import { count, short } from '../format';
 import { type Speed, type State, session } from '../session';
+import { Info } from './Info';
 
 const SPEEDS: [Speed, string][] = [
   ['slow', '1 pro Sekunde'],
@@ -15,8 +16,8 @@ export function Actions({ state }: { state: State }) {
         <>
           <h2>Ändere etwas</h2>
           <div className="moves">
-            {state.scenario.actions.map((a) => (
-              <button type="button" className="button" key={a.label} disabled={off} onClick={() => void session.act(a)}>
+            {state.scenario.actions.map((a, i) => (
+              <button type="button" className={i === 0 ? 'button strong' : 'button'} key={a.label} disabled={off} onClick={() => void session.act(a)}>
                 {a.label}
               </button>
             ))}
@@ -37,7 +38,10 @@ export function Actions({ state }: { state: State }) {
         {state.running === null && 'Bestellungen, Stornos und Preisänderungen im Wechsel.'}
         {state.running !== null && state.running !== 'max' && 'Läuft. Nochmal tippen hält an.'}
         {state.running === 'max' &&
-          (state.rate === null ? 'Misst …' : `${state.rate < 1000 ? count(Number(state.rate.toPrecision(2))) : short(Number(state.rate.toPrecision(2)))} Änderungen pro Sekunde, gemessen in diesem Browser.`)}
+          (state.rate === null ? 'Misst …' : `${state.rate < 1000 ? count(Number(state.rate.toPrecision(2))) : short(Number(state.rate.toPrecision(2)))} Änderungen pro Sekunde in diesem Browser.`)}
+        {state.running === 'max' && state.rate !== null && (
+          <Info label="Änderungen pro Sekunde">Nur die Zeit der Engine, ohne Zeichnen. Je Transaktion gehen viele Änderungen auf einmal durch.</Info>
+        )}
       </p>
     </div>
   );

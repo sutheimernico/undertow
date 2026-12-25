@@ -39,7 +39,7 @@ P
     1) verdict="caught $(grep -o 'after [0-9]* cases' <<<"$out" | tail -1)" ;;
     3) verdict="caught by limit: $(grep -o 'needs over.*' <<<"$out" | tail -1)" ;;
     0) verdict="MISSED"; missed=1 ;;
-    2) verdict="INCONCLUSIVE, DuckDB ran into a limit"; missed=1 ;;
+    2) verdict="INCONCLUSIVE, DuckDB gave no clear answer"; missed=1 ;;
     *) verdict="BROKEN RUN, exit code $code"; missed=1 ;;
   esac
   printf '%-44s %s\n' "$1" "$verdict" | tee -a results/mutation-check.txt

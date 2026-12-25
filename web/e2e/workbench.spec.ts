@@ -6,6 +6,8 @@ const source = (page: Page) => page.getByTestId('source');
 const editor = (page: Page) => page.getByRole('textbox', { name: 'SQL' });
 const number = (text: string) => Number(text.replace(/[^\d,−-]/g, '').replace('−', '-').replace(',', '.'));
 
+const NAMES = ['Umsatz je Region', 'Top 10 Kunden', 'Kunden ohne Bestellung', 'Kleinster und größter Posten', 'Laufende Summe je Monat', 'View auf View'];
+
 interface Handle {
   undertow: { openTable(name: string): Promise<void>; state: { table: { rows: { cells: string[] }[] } } };
 }
@@ -41,6 +43,28 @@ test('starts with data, a view and a first change', async ({ page }) => {
   await expect(page.getByTestId('base')).toHaveText('161.200');
   await expect(page.getByText('Beispieldaten, frei erfunden')).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+test('the header is the sum of the numbers on the chart, in every scenario', async ({ page }) => {
+  await open(page);
+  for (const name of NAMES) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await page.waitForTimeout(1500);
+    const steps = await page.locator('.symbol[data-touched]').evaluateAll((all) => all.map((e) => Number((e as HTMLElement).dataset.touched)));
+    expect(steps.length, name).toBeGreaterThan(3);
+    expect(number(await touched(page).innerText()), name).toBe(steps.reduce((a, b) => a + b, 0));
+    // The orange path has no gaps: whatever a change reaches it reaches through an orange line.
+    const lines = await page.locator('.course.moving').count();
+    expect(lines, name).toBeGreaterThanOrEqual(steps.length - 1);
+  }
+});
+
+test('an action shows the row it changed, in the table it changed', async ({ page }) => {
+  await open(page);
+  await expect(source(page).locator('tbody tr').first().locator('[data-changed]')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Kunden umziehen lassen' }).click();
+  await expect(page.getByRole('tab', { name: 'kunden', selected: true })).toBeVisible();
+  await expect(source(page).locator('tbody tr').first().locator('[data-changed]')).toHaveCount(1);
 });
 
 test('editing a cell moves the matching sum by exactly that amount', async ({ page }) => {
@@ -114,6 +138,19 @@ test('clicking an operator shows its last delta and its state', async ({ page })
   await expect(inspector).toHaveCount(0);
 });
 
+test('on a phone the chart stays next to the open inspector', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const symbol = page.locator('.symbol[data-kind=aggregate]');
+  await symbol.click();
+  await expect(page.getByRole('complementary').getByRole('heading')).toHaveText('Gruppieren');
+  const chart = await page.getByTestId('chart').boundingBox();
+  expect(chart?.width).toBe(390);
+  expect(chart?.height).toBeGreaterThan(400);
+  await symbol.click();
+  await expect(page.getByRole('complementary')).toHaveCount(0);
+});
+
 test('Swell changes the result until it is stopped', async ({ page }) => {
   await open(page);
   const full = page.getByRole('button', { name: 'Volle Kraft' });
@@ -174,7 +211,6 @@ test('a missing engine is reported instead of an endless wait', async ({ page })
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-const NAMES = ['Umsatz je Region', 'Top 10 Kunden', 'Kunden ohne Bestellung', 'Kleinster und größter Posten', 'Laufende Summe je Monat', 'View auf View'];
 
 test('every action of every scenario changes its result', async ({ page }) => {
   test.setTimeout(180_000);

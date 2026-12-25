@@ -14,7 +14,7 @@ export interface Item {
   relation: GraphRelation | null;
   /** Rows kept: table size or operator state. */
   held: number;
-  /** Rows read plus rows looked up in the last change; null if the change did not come here. */
+  /** Table: rows changed. Operator: rows read plus rows looked up. Null if the last change did not come here. */
   touched: number | null;
   delta: Delta | null;
   inputs: string[];
@@ -48,7 +48,7 @@ const CAPTION = 128;
 /** Room each symbol needs along the flow, in px. */
 const ALONG: Record<Size, number> = { table: 136, major: 132, index: 70, minor: 34, result: 150 };
 /** What a symbol needs at the very least before it runs into the next one. */
-const RIGID: Record<Size, number> = { table: 104, major: 78, index: 46, minor: 18, result: 140 };
+const RIGID: Record<Size, number> = { table: 104, major: 78, index: 52, minor: 18, result: 140 };
 const ALONG_VERTICAL: Record<Size, number> = { table: 74, major: 92, index: 56, minor: 28, result: 74 };
 
 const sizeOf = (node: GraphNode, last: boolean): Size => {
@@ -79,7 +79,7 @@ export function connect(graphs: Graph[]): Item[] {
         node: null,
         relation,
         held: relation.rows,
-        touched: null,
+        touched: hasRows(relation.delta) && relation.delta ? relation.delta.plus + relation.delta.minus : null,
         delta: hasRows(relation.delta),
         inputs: [],
       });
@@ -107,10 +107,14 @@ export function connect(graphs: Graph[]): Item[] {
       });
     });
   });
+  // An index keeps its delta to itself; what it hands to the join is what came in.
+  for (const item of items.values()) {
+    if (item.size === 'index' && item.touched !== null) item.delta ??= items.get(item.inputs[0] ?? '')?.delta ?? null;
+  }
   return [...items.values()];
 }
 
-/** Rows touched over all operators, and rows a full recomputation would read. */
+/** The sum of all orange numbers on the chart. */
 export const touchedRows = (items: Item[]) => items.reduce((sum, i) => sum + (i.touched ?? 0), 0);
 
 /**

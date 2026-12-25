@@ -118,7 +118,12 @@ impl Flow {
                 Input::Relation(r) => sources[r],
             };
             let inputs: Vec<&Batch> = nodes[i].inputs.iter().map(batch).collect();
-            let rows_in = inputs.iter().map(|b| b.len()).sum();
+            // An index has no output of its own; its reader takes the delta straight from it.
+            let handed_on = |input: &Input| match input {
+                Input::Node(n) if matches!(nodes[*n].op, Op::Arrange(_)) => nodes[*n].stats.rows_in,
+                input => batch(input).len(),
+            };
+            let rows_in = nodes[i].inputs.iter().map(handed_on).sum();
             let mut run =
                 Run { inputs: &inputs, nodes, mode, first: !self.initialised, probed: 0, ends: &mut self.ends };
             let result = op.step(&mut run, &nodes[i].inputs, &mut out).and_then(|()| out.check());

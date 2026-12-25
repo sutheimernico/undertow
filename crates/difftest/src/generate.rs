@@ -130,7 +130,14 @@ impl Generator<'_> {
     }
 
     fn value(&mut self, ty: Ty) -> String {
-        if self.c.chance(18) { "NULL".into() } else { self.literal(ty) }
+        match (self.c.below(100), ty) {
+            (0..18, _) => "NULL".into(),
+            // Big, but sums of squares still fit BIGINT and DECIMAL(18,2). DuckDB never evaluates an unused view, so an
+            // overflow in one would look like a difference.
+            (18..21, Ty::Int) => ["500000000", "-500000000", "65536"][self.c.below(3)].into(),
+            (18..21, Ty::Decimal) => ["9999999.99", "-9999999.99"][self.c.below(2)].into(),
+            _ => self.literal(ty),
+        }
     }
 
     fn insert(&mut self, t: usize, rows: usize) -> String {

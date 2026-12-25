@@ -55,7 +55,7 @@ export function play(canvas: HTMLCanvasElement, chart: Layout, time: Timing, col
     });
   }
   for (const item of chart.items) {
-    if (item.touched !== null && item.size !== 'minor') {
+    if (item.touched !== null && item.size !== 'minor' && item.size !== 'table') {
       pings.push({ x: item.x, y: item.y, start: time.at(item.layer), radius: item.size === 'index' ? 8 : 18 });
     }
   }

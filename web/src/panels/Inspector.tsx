@@ -69,7 +69,10 @@ export function Inspector({ item, wave }: { item: Item; wave: number }) {
       {node && (
         <dl className="facts">
           <div>
-            <dt>gelesen</dt>
+            <dt>
+              gelesen
+              <Info label="gelesen">Zeilen, die der Schritt davor weitergegeben hat.</Info>
+            </dt>
             <dd>{count(node.in ?? 0)}</dd>
           </div>
           <div>
@@ -80,11 +83,17 @@ export function Inspector({ item, wave }: { item: Item; wave: number }) {
             <dd>{count(node.probed ?? 0)}</dd>
           </div>
           <div>
-            <dt>weitergegeben</dt>
+            <dt>
+              weitergegeben
+              <Info label="weitergegeben">Zeilen, die sich am Ergebnis dieses Schritts geändert haben. Eine Korrektur zählt doppelt: alte Zeile raus, neue rein.</Info>
+            </dt>
             <dd>{count(node.out ?? 0)}</dd>
           </div>
           <div>
-            <dt>Rechenzeit</dt>
+            <dt>
+              Rechenzeit
+              <Info label="Rechenzeit">Zeit dieses Schritts für die letzte Änderung, gemessen in diesem Browser.</Info>
+            </dt>
             <dd>{node.nanos === undefined ? '–' : duration(node.nanos / 1e6)}</dd>
           </div>
         </dl>

@@ -20,32 +20,24 @@ art for the idea; no code is taken from it.
 - Workbench: live dataflow graph, operator inspection, cell editing, scenarios, positioned SQL errors.
 
 ## 3 Status
-Paused 2026-12-25 about 01:06 on Nico's order; resumes after 03:00. WIP commit, gate not run on it.
-
-Works: engine core, difftest (small campaigns only), bench harness (dev build only), WASM bindings, workbench UI in the
-browser (all six scenarios seen in screenshots at 1440 px, three of them; first screen at 820 and 390 px).
-Written but never run: the new limits in the difftest (`oracle.py`, exit codes 2 and 3), `search_ms`, the paged arena
-is only an idea so far.
-
-Next steps, in this order:
-1. Find why one DuckDB oracle grew to 9.6 GB (mutant "EXCEPT ALL behaves like EXCEPT", seed 1, 2 jobs). Known: the
-   oracle never sees engine output; random cases stay near 95 MB; the first failure (case 17) shrinks without growth.
-   Suspect: shrinking a later failure. The guarded oracle ends itself at 1.2 GB and names the case.
-2. Teach `scripts/mutation-check.sh` the exit codes: 1 and 3 = caught, 2 = DuckDB limit, inconclusive. Never a pass.
-   Mutation check and large campaigns only after 03:00 through `heavy.sh`.
-3. `web/e2e/workbench.spec.ts` (effects, overlaps at three widths), then screenshots of the vertical chart.
-4. Store: pages instead of growing `Vec`s and incremental rehash (a 19 ms spike on the first update after loading is
-   suspected to be the copy; not measured yet).
-5. Release benchmarks up to 10 M rows, large campaign, reviews, README, final gate.
+STATUS_TODO
 
 ## 4 Decisions
 | Date | Decision | Why |
 |---|---|---|
 | 2026-12-25 | Dialect follows DuckDB where the standard leaves room (NULLS LAST, `/` is DOUBLE, x/0 is NULL) | Lets the referee check semantics directly |
 | 2026-12-25 | Zero-dependency core, raw C ABI instead of wasm-bindgen | Small binary, nothing hidden |
+| 2026-12-25 | SUM and AVG over DOUBLE are refused | Retracting a float does not restore the old sum; exact integers do |
+| 2026-12-25 | Sums use 192 bits, output is checked against 38 digits | Whether a statement succeeds must not depend on row order |
+| 2026-12-25 | Storage pages that never move, hash tables that grow in steps | Growing must not stall a single update |
+| 2026-12-25 | The campaign asks DuckDB again without its optimiser before it reports a failure | DuckDB 2.0.1 has a wrong-result bug, see `docs/findings/`; such cases count as contested, not as passes |
+| 2026-12-25 | A query that exceeds a DuckDB limit is unanswered, also for planted bugs | The referee never sees engine output, so its limits say nothing about the engine |
+| 2026-12-25 | d3-contour for the depth lines, everything else on the chart by hand | Marching squares is solved; the layout is the interesting part |
 
 ## 5 Needs Nico
 - Public release (remote, visibility). Nothing is pushed.
+- Report the DuckDB bug upstream? `docs/findings/duckdb_max_over_join.py` reproduces it in a few lines.
+- Entry in `~/private/AUTOPILOT.md` (this run was not allowed to edit it).
 
 ## Signature names
 

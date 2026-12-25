@@ -26,6 +26,7 @@ export function App() {
       )}
       <main className="desk" aria-busy={state.phase === 'loading'}>
         <section className="brief" aria-label="Abfrage">
+          <p className="what">Eine SQL-Engine, die nach einer Änderung nur die Änderung rechnet.</p>
           <h1>{state.scenario?.question ?? 'Eigene Abfrage'}</h1>
           <Editor state={state} />
           <Actions state={state} />
@@ -36,6 +37,23 @@ export function App() {
             <Chart state={state} />
             {selected && <Inspector item={selected} wave={state.wave} />}
           </div>
+          <ul className="key" aria-label="Legende">
+            <li className="key-touched">
+              <b>12</b> gerade angefasst
+            </li>
+            <li>
+              <em>1.200</em> gespeicherte Zeilen
+            </li>
+            <li>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 1.500 14.500 8 8 14.500 1.500 8Z" />
+              </svg>
+              Index
+            </li>
+            <li>
+              <span className="key-depth" aria-hidden="true" /> je dunkler, desto mehr Zeilen
+            </li>
+          </ul>
         </section>
         <section className="shores">
           <SourcePane state={state} />

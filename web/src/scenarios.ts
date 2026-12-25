@@ -21,6 +21,10 @@ export interface Scenario {
   actions: Action[];
 }
 
+/** Well above every generated id and those of the change stream. */
+let lastId = 5_000_000;
+const freshId = () => ++lastId;
+
 const raiseAll: Action = {
   label: 'Alle Preise +1 %',
   sql: async () => 'UPDATE positionen SET preis = preis * 1.01',
@@ -99,7 +103,7 @@ LIMIT 10`,
         sql: async (peek) => {
           const id = first(await peek('top_kunden', 10), 'id', 9);
           if (!id) return null;
-          const key = 900_000_000 + Math.floor(Math.random() * 90_000_000);
+          const key = freshId();
           return `BEGIN;
 INSERT INTO bestellungen VALUES (${key}, ${id}, '2026-12-24', 'bezahlt');
 INSERT INTO positionen VALUES (${key}, ${key}, 3, 500, 1890.00);
@@ -126,7 +130,7 @@ ORDER BY k.id`,
         sql: async (peek) => {
           const id = first(await peek('ohne_bestellung', 1), 'id');
           if (!id) return null;
-          const key = 900_000_000 + Math.floor(Math.random() * 90_000_000);
+          const key = freshId();
           return `INSERT INTO bestellungen VALUES (${key}, ${id}, '2026-12-24', 'offen')`;
         },
       },
@@ -221,7 +225,7 @@ ORDER BY klasse`,
           const page = await peek('kundenumsatz', 5000);
           const small = page.rows.find((r) => Number(r[1]) < 250_000);
           if (!small) return null;
-          const key = 900_000_000 + Math.floor(Math.random() * 90_000_000);
+          const key = freshId();
           return `BEGIN;
 INSERT INTO bestellungen VALUES (${key}, ${small[0]}, '2026-12-24', 'offen');
 INSERT INTO positionen VALUES (${key}, ${key}, 7, 1000, 499.00);

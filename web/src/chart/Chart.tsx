@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { count, short } from '../format';
 import { type State, session } from '../session';
+import { Info } from '../panels/Info';
 import { drawContours } from './contours';
 import { Glyph } from './Glyph';
 import { type Item, curve, layout, path, smallest } from './layout';
@@ -17,8 +18,8 @@ const HEADING = 34;
 
 function Symbol({ item, at, wave, vertical }: { item: Item; at: number; wave: number; vertical: boolean }) {
   const state = session.state.selected;
-  const passed = item.touched !== null || (item.size === 'table' && item.delta !== null);
-  const rows = item.size === 'table' ? (item.delta ? item.delta.plus + item.delta.minus : 0) : (item.touched ?? 0);
+  const passed = item.touched !== null;
+  const rows = item.touched ?? 0;
   const land = item.size === 'table' || item.size === 'result';
   const spoken = [
     item.text.title,
@@ -34,6 +35,8 @@ function Symbol({ item, at, wave, vertical }: { item: Item; at: number; wave: nu
       aria-label={spoken.filter(Boolean).join(', ')}
       aria-pressed={state === item.id}
       data-kind={item.node?.kind ?? 'table'}
+      data-beat={wave % 2}
+      data-touched={item.touched ?? undefined}
       onClick={() => session.select(state === item.id ? null : item.id)}
     >
       {land ? (
@@ -147,6 +150,9 @@ export function Chart({ state }: { state: State }) {
       {items.length > 0 && (
         <h2 className="chart-name">
           Wake <small>Der Weg der letzten Änderung</small>
+          <Info label="Wake">
+            Orange ist die letzte Änderung, die Zahl daneben sagt, wie viele Zeilen dieser Schritt dafür angefasst hat. Kursiv steht, wie viele Zeilen er sich merkt. Je mehr das sind, desto tiefer ist dort das Wasser.
+          </Info>
         </h2>
       )}
       {phase === 'loading' && <p className="chart-note">Rechnet alles einmal durch …</p>}
