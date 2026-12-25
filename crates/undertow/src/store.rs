@@ -27,23 +27,96 @@ pub fn hash(bytes: &[u8]) -> u32 {
     (mix(h, K) >> 32) as u32
 }
 
-/// Open addressing table of (hash, id) pairs with linear probing and backward-shift deletion.
-/// The caller owns the keys and supplies the equality test.
+/// Growable array in pages that never move, so that growing cannot stall an update by copying megabytes. Only the first
+/// page grows like a `Vec`, which keeps small operators small.
+struct Paged<T> {
+    pages: Vec<Vec<T>>,
+}
+
+impl<T> Default for Paged<T> {
+    fn default() -> Self {
+        Paged { pages: Vec::new() }
+    }
+}
+
+impl<T: Copy> Paged<T> {
+    const BITS: u32 = 13;
+    const PAGE: usize = 1 << Self::BITS;
+
+    fn len(&self) -> usize {
+        self.pages.last().map_or(0, |last| (self.pages.len() - 1) * Self::PAGE + last.len())
+    }
+
+    fn push(&mut self, value: T) {
+        match self.pages.last_mut() {
+            Some(last) if last.len() < Self::PAGE => last.push(value),
+            Some(_) => {
+                let mut page = Vec::with_capacity(Self::PAGE);
+                page.push(value);
+                self.pages.push(page);
+            }
+            None => self.pages.push(vec![value]),
+        }
+    }
+
+    #[inline]
+    fn get(&self, i: usize) -> Option<&T> {
+        self.pages.get(i >> Self::BITS)?.get(i & (Self::PAGE - 1))
+    }
+
+    /// Overwrites a slot, or appends if `i` is the next free one.
+    fn put(&mut self, i: usize, value: T) {
+        if i == self.len() {
+            self.push(value);
+        } else {
+            self[i] = value;
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.pages.iter().flatten()
+    }
+
+    fn clear(&mut self) {
+        self.pages.clear();
+    }
+
+    fn bytes(&self) -> usize {
+        self.pages.iter().map(|p| p.capacity() * size_of::<T>()).sum()
+    }
+}
+
+impl<T: Copy> std::ops::Index<usize> for Paged<T> {
+    type Output = T;
+    #[inline]
+    fn index(&self, i: usize) -> &T {
+        &self.pages[i >> Self::BITS][i & (Self::PAGE - 1)]
+    }
+}
+
+impl<T: Copy> std::ops::IndexMut<usize> for Paged<T> {
+    #[inline]
+    fn index_mut(&mut self, i: usize) -> &mut T {
+        &mut self.pages[i >> Self::BITS][i & (Self::PAGE - 1)]
+    }
+}
+
+/// One open addressing table with linear probing and backward-shift deletion.
 #[derive(Default)]
-pub struct HashIndex {
+struct Slots {
     /// `hash << 32 | id + 1`; 0 is empty.
     slots: Vec<u64>,
     len: usize,
 }
 
-impl HashIndex {
+impl Slots {
     fn mask(&self) -> usize {
         self.slots.len() - 1
     }
 
     #[inline]
-    pub fn find(&self, hash: u32, eq: impl Fn(u32) -> bool) -> Option<u32> {
-        if self.slots.is_empty() {
+    fn find(&self, hash: u32, eq: impl Fn(u32) -> bool) -> Option<u32> {
+        if self.len == 0 {
             return None;
         }
         let mut i = hash as usize & self.mask();
@@ -60,33 +133,26 @@ impl HashIndex {
         }
     }
 
-    /// The caller guarantees that the key is not present.
-    pub fn insert(&mut self, hash: u32, id: u32) {
-        if (self.len + 1) * 5 > self.slots.len() * 4 {
-            let old = std::mem::take(&mut self.slots);
-            self.slots = vec![0; (old.len() * 2).max(8)];
-            for slot in old.into_iter().filter(|s| *s != 0) {
-                self.place(slot);
-            }
-        }
-        self.place(u64::from(hash) << 32 | u64::from(id + 1));
-        self.len += 1;
-    }
-
     fn place(&mut self, slot: u64) {
         let mut i = (slot >> 32) as usize & self.mask();
         while self.slots[i] != 0 {
             i = (i + 1) & self.mask();
         }
         self.slots[i] = slot;
+        self.len += 1;
     }
 
-    pub fn remove(&mut self, hash: u32, id: u32) {
+    /// Returns whether the entry was here.
+    fn remove(&mut self, wanted: u64) -> bool {
+        if self.len == 0 {
+            return false;
+        }
         let mask = self.mask();
-        let wanted = u64::from(hash) << 32 | u64::from(id + 1);
-        let mut hole = hash as usize & mask;
+        let mut hole = (wanted >> 32) as usize & mask;
         while self.slots[hole] != wanted {
-            debug_assert_ne!(self.slots[hole], 0, "removing an id that is not in the table");
+            if self.slots[hole] == 0 {
+                return false;
+            }
             hole = (hole + 1) & mask;
         }
         let mut i = hole;
@@ -105,15 +171,85 @@ impl HashIndex {
         }
         self.slots[hole] = 0;
         self.len -= 1;
+        true
+    }
+}
+
+/// Hash table of (hash, id) pairs. The caller owns the keys and supplies the equality test.
+///
+/// Growing is spread over the following inserts: entries move from `old` to `new` in whole clusters, so probing in
+/// `old` stays correct and no single update pays for a table with millions of entries.
+#[derive(Default)]
+pub struct HashIndex {
+    new: Slots,
+    old: Slots,
+    /// Next position of `old` to move; the slot before it is always empty.
+    cursor: usize,
+}
+
+impl HashIndex {
+    /// Slots visited per insert while growing; 2 would be enough to finish before the new table is full.
+    const STRIDE: usize = 16;
+    /// Tables up to this size move at once.
+    const SMALL: usize = 1024;
+
+    #[inline]
+    pub fn find(&self, hash: u32, eq: impl Fn(u32) -> bool) -> Option<u32> {
+        self.new.find(hash, &eq).or_else(|| self.old.find(hash, eq))
+    }
+
+    /// The caller guarantees that the key is not present.
+    pub fn insert(&mut self, hash: u32, id: u32) {
+        if self.old.len > 0 {
+            self.migrate(Self::STRIDE);
+        }
+        if (self.len() + 1) * 5 > self.new.slots.len() * 4 {
+            self.migrate(usize::MAX);
+            let grown = Slots { slots: vec![0; (self.new.slots.len() * 2).max(8)], len: 0 };
+            self.old = std::mem::replace(&mut self.new, grown);
+            // Start behind an empty slot; the table is at most 80 % full, so there is one.
+            self.cursor = self.old.slots.iter().position(|s| *s == 0).map_or(0, |i| i + 1);
+            if self.old.slots.len() <= Self::SMALL {
+                self.migrate(usize::MAX);
+            }
+        }
+        self.new.place(u64::from(hash) << 32 | u64::from(id + 1));
+    }
+
+    /// Moves at least `stride` slots, and always up to the end of a cluster.
+    fn migrate(&mut self, stride: usize) {
+        let mut seen = 0;
+        while self.old.len > 0 {
+            let i = self.cursor & self.old.mask();
+            let slot = std::mem::take(&mut self.old.slots[i]);
+            self.cursor += 1;
+            seen += 1;
+            if slot != 0 {
+                self.old.len -= 1;
+                self.new.place(slot);
+            } else if seen >= stride {
+                return;
+            }
+        }
+        self.old = Slots::default();
+    }
+
+    pub fn remove(&mut self, hash: u32, id: u32) {
+        let wanted = u64::from(hash) << 32 | u64::from(id + 1);
+        let found = self.new.remove(wanted) || self.old.remove(wanted);
+        debug_assert!(found, "removing an id that is not in the table");
+    }
+
+    fn len(&self) -> usize {
+        self.new.len + self.old.len
     }
 
     fn clear(&mut self) {
-        self.slots.clear();
-        self.len = 0;
+        *self = HashIndex::default();
     }
 
     pub fn bytes(&self) -> usize {
-        self.slots.capacity() * 8
+        (self.new.slots.capacity() + self.old.slots.capacity()) * 8
     }
 }
 
@@ -124,9 +260,11 @@ struct Loc(u64);
 /// Longest encoded row the arena can address.
 pub const MAX_ROW: usize = (1 << 24) - 1;
 
+/// Bytes in pages that never move. An offset is `page << BITS | position`; a row that is longer than a page gets one of
+/// its own.
 #[derive(Default)]
 struct Arena {
-    data: Vec<u8>,
+    pages: Vec<Vec<u8>>,
     /// Free blocks by size class (multiples of 4 bytes).
     free: Vec<Vec<u64>>,
 }
@@ -134,25 +272,42 @@ struct Arena {
 impl Arena {
     /// Blocks beyond this class are not reused; rows that long are rare.
     const CLASSES: usize = 1024;
+    const BITS: u32 = 18;
+    const PAGE: usize = 1 << Self::BITS;
 
     fn alloc(&mut self, bytes: &[u8]) -> Loc {
         assert!(bytes.len() <= MAX_ROW, "row length is checked when rows are built");
+        if bytes.is_empty() {
+            return Loc(0);
+        }
         let class = bytes.len().div_ceil(4);
         let len = (bytes.len() as u64) << 40;
         if let Some(offset) = self.free.get_mut(class).and_then(Vec::pop) {
-            self.data[offset as usize..offset as usize + bytes.len()].copy_from_slice(bytes);
+            let at = offset as usize & (Self::PAGE - 1);
+            self.pages[offset as usize >> Self::BITS][at..at + bytes.len()].copy_from_slice(bytes);
             return Loc(len | offset);
         }
-        let offset = self.data.len();
-        self.data.extend_from_slice(bytes);
-        self.data.resize(offset + class * 4, 0);
-        Loc(len | offset as u64)
+        let need = class * 4;
+        if self.pages.last().is_none_or(|p| p.len() + need > Self::PAGE) {
+            // The first page starts small, for the many operators that keep only a few rows.
+            self.pages.push(if self.pages.is_empty() { Vec::new() } else { Vec::with_capacity(need.max(Self::PAGE)) });
+        }
+        let page = self.pages.len() - 1;
+        let data = &mut self.pages[page];
+        let at = data.len();
+        data.extend_from_slice(bytes);
+        data.resize(at + need, 0);
+        Loc(len | ((page as u64) << Self::BITS | at as u64))
     }
 
     #[inline]
     fn get(&self, loc: Loc) -> &[u8] {
-        let offset = (loc.0 & ((1 << 40) - 1)) as usize;
-        &self.data[offset..offset + (loc.0 >> 40) as usize]
+        let (offset, len) = ((loc.0 & ((1 << 40) - 1)) as usize, (loc.0 >> 40) as usize);
+        if len == 0 {
+            return &[];
+        }
+        let at = offset & (Self::PAGE - 1);
+        &self.pages[offset >> Self::BITS][at..at + len]
     }
 
     fn release(&mut self, loc: Loc) {
@@ -167,12 +322,12 @@ impl Arena {
     }
 
     fn clear(&mut self) {
-        self.data.clear();
+        self.pages.clear();
         self.free.clear();
     }
 
     fn bytes(&self) -> usize {
-        self.data.capacity() + self.free.iter().map(|f| f.capacity() * 8).sum::<usize>()
+        self.pages.iter().map(Vec::capacity).sum::<usize>() + self.free.iter().map(|f| f.capacity() * 8).sum::<usize>()
     }
 }
 
@@ -180,8 +335,8 @@ impl Arena {
 #[derive(Default)]
 pub struct KeyMap {
     arena: Arena,
-    locs: Vec<Loc>,
-    live: Vec<bool>,
+    locs: Paged<Loc>,
+    live: Paged<bool>,
     free: Vec<u32>,
     table: HashIndex,
 }
@@ -230,11 +385,11 @@ impl KeyMap {
     }
 
     pub fn len(&self) -> usize {
-        self.table.len
+        self.table.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.table.len == 0
+        self.table.len() == 0
     }
 
     pub fn clear(&mut self) {
@@ -246,11 +401,7 @@ impl KeyMap {
     }
 
     pub fn bytes(&self) -> usize {
-        self.arena.bytes()
-            + self.locs.capacity() * 8
-            + self.live.capacity()
-            + self.free.capacity() * 4
-            + self.table.bytes()
+        self.arena.bytes() + self.locs.bytes() + self.live.bytes() + self.free.capacity() * 4 + self.table.bytes()
     }
 }
 
@@ -258,7 +409,7 @@ impl KeyMap {
 #[derive(Default)]
 pub struct Weights {
     pub keys: KeyMap,
-    weights: Vec<i64>,
+    weights: Paged<i64>,
 }
 
 impl Weights {
@@ -278,10 +429,7 @@ impl Weights {
             return;
         }
         let (id, _) = self.keys.insert(key);
-        if self.weights.len() <= id as usize {
-            self.weights.resize(id as usize + 1, 0);
-        }
-        self.weights[id as usize] = w;
+        self.weights.put(id as usize, w);
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&[u8], i64)> {
@@ -302,7 +450,7 @@ impl Weights {
     }
 
     pub fn bytes(&self) -> usize {
-        self.keys.bytes() + self.weights.capacity() * 8
+        self.keys.bytes() + self.weights.bytes()
     }
 }
 
@@ -328,9 +476,9 @@ struct Slot {
 #[derive(Default)]
 pub struct Index {
     keys: KeyMap,
-    heads: Vec<Head>,
+    heads: Paged<Head>,
     arena: Arena,
-    slots: Vec<Slot>,
+    slots: Paged<Slot>,
     free: Vec<u32>,
     /// Finds a row by (key id, bytes). Only filled for keys with more than `SCAN_LIMIT` rows.
     row_table: HashIndex,
@@ -352,10 +500,7 @@ impl Index {
         let (k, new) = self.keys.insert(key);
         if new {
             let head = Head { first: NONE, rows: 0, weight: 0, hashed: false };
-            if self.heads.len() <= k as usize {
-                self.heads.resize(k as usize + 1, head);
-            }
-            self.heads[k as usize] = head;
+            self.heads.put(k as usize, head);
         }
         self.heads[k as usize].weight += w;
         match self.find_row(k, row) {
@@ -506,9 +651,9 @@ impl Index {
 
     pub fn bytes(&self) -> usize {
         self.keys.bytes()
-            + self.heads.capacity() * size_of::<Head>()
+            + self.heads.bytes()
             + self.arena.bytes()
-            + self.slots.capacity() * size_of::<Slot>()
+            + self.slots.bytes()
             + self.free.capacity() * 4
             + self.row_table.bytes()
     }
@@ -697,7 +842,49 @@ mod tests {
         for ((k, r), w) in model {
             index.update(&k, &r, -w);
         }
-        assert!(index.is_empty() && index.keys.is_empty() && index.row_table.len == 0);
+        assert!(index.is_empty() && index.keys.is_empty() && index.row_table.len() == 0);
+    }
+
+    /// Growing is spread over many inserts; lookups and removals in between must see old and new table as one.
+    #[test]
+    fn hash_index_matches_a_model_while_it_grows() {
+        let mut rng = Rng(11);
+        let mut index = HashIndex::default();
+        let mut present = Vec::new();
+        let mut growing = 0;
+        // Few distinct hashes give long clusters, also across the end of the table.
+        let hash_of = |id: u32| if id.is_multiple_of(5) { u32::MAX - id % 40 } else { hash(&id.to_le_bytes()) };
+        for id in 0..60_000u32 {
+            index.insert(hash_of(id), id);
+            present.push(id);
+            growing += usize::from(index.old.len > 0);
+            if rng.below(3) == 0 {
+                let gone = present.swap_remove(rng.below(present.len() as u64) as usize);
+                index.remove(hash_of(gone), gone);
+                assert_eq!(index.find(hash_of(gone), |i| i == gone), None);
+            }
+            let probe = present[rng.below(present.len() as u64) as usize];
+            assert_eq!(index.find(hash_of(probe), |i| i == probe), Some(probe));
+        }
+        assert!(growing > 1000, "the test must run into tables that are half moved");
+        assert_eq!(index.len(), present.len());
+        for id in present {
+            index.remove(hash_of(id), id);
+        }
+        assert_eq!(index.len(), 0);
+    }
+
+    #[test]
+    fn rows_longer_than_a_page_and_rows_after_them_survive() {
+        let mut index = Index::default();
+        let sizes = [10, Arena::PAGE - 40, 100, Arena::PAGE + 1, 5, 3 * Arena::PAGE, 0, 7];
+        for (i, n) in sizes.iter().enumerate() {
+            index.update(&[i as u8], &vec![i as u8; *n], 1);
+        }
+        for (i, n) in sizes.iter().enumerate() {
+            let k = index.find(&[i as u8]).unwrap();
+            assert_eq!(index.rows(k).next().unwrap().0, vec![i as u8; *n]);
+        }
     }
 
     #[test]

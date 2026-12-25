@@ -1,4 +1,5 @@
-"""DuckDB 2.0.1 returns a wrong MAX: the only joined row holds 171, MAX over it says 167.
+"""DuckDB 2.0.1 returns a wrong MAX: the only joined row is (171, 171), MAX over its first
+column says 167.
 
 Found by the differential campaign on 2026-12-25. Undertow, SQLite and DuckDB without its optimiser say 171.
 Not reported upstream yet. Run: .tools/duck/bin/python docs/findings/duckdb_max_over_join.py
@@ -22,7 +23,7 @@ MAX = f"SELECT SUM(COALESCE(0.00, -0.28)), MAX(COALESCE(r5.c0, r5.c0)), COUNT(*)
 con = duckdb.connect()
 con.execute(SETUP)
 print("DuckDB", duckdb.__version__)
-print("joined rows        ", con.execute(f"SELECT r5.c0 {JOIN}").fetchall())
+print("joined rows        ", con.execute(f"SELECT r5.c0, r6.c0 {JOIN}").fetchall())
 print("MAX, optimiser on  ", con.execute(MAX).fetchall())
 con.execute("PRAGMA disable_optimizer")
 print("MAX, optimiser off ", con.execute(MAX).fetchall())
