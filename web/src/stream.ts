@@ -18,10 +18,12 @@ export class Stream {
   #orders: number;
   #lines: number;
 
-  constructor(
-    private readonly sizes: Sizes,
-    private readonly random: () => number = Math.random,
-  ) {
+  private readonly sizes: Sizes;
+  private readonly random: () => number;
+
+  constructor(sizes: Sizes, random: () => number = Math.random) {
+    this.sizes = sizes;
+    this.random = random;
     this.#orders = sizes.bestellungen;
     this.#lines = sizes.positionen;
   }
