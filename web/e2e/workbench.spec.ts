@@ -156,7 +156,8 @@ test('a result without rows says so', async ({ page }) => {
 test('without motion the last change is still marked, and nothing animates', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await open(page);
-  await expect(page.locator('.course.moving').first()).toBeVisible();
+  // A straight line has no height, so Playwright calls it hidden; ask for the drawn route instead.
+  expect(await page.locator('.course.moving').evaluateAll((all) => all.map((p) => getComputedStyle(p).strokeDashoffset))).toEqual(expect.arrayContaining(['0px']));
   await expect(result(page).locator('td[data-changed]')).toHaveCount(1);
   expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
 });

@@ -60,6 +60,8 @@ export interface State {
   log: LogEntry[];
   /** Counts changes; a new number starts a wave. */
   wave: number;
+  /** Speed at which that change was made; decides how long its wave takes. */
+  pace: Speed | 'manual';
   recomputeMs: number | null;
   running: Speed | null;
   /** Measured changes per second while running at full speed. */
@@ -84,6 +86,7 @@ const EMPTY: State = {
   table: null,
   log: [],
   wave: 0,
+  pace: 'manual',
   recomputeMs: null,
   running: null,
   rate: null,
@@ -279,7 +282,7 @@ export class Session {
     }, 'Rechnet die Änderung').then((error) => error ?? null);
   }
 
-  #record(title: string, sql: string, ms: number, search: number) {
+  #record(title: string, sql: string, ms: number, search: number, pace: State['pace'] = 'manual') {
     const { items, base, log, wave } = this.#state;
     const entry: LogEntry = {
       id: ++this.#entries,
@@ -292,7 +295,7 @@ export class Session {
       search,
       changed: items.at(-1)?.delta != null,
     };
-    this.#set({ log: [entry, ...log].slice(0, 60), wave: wave + 1 });
+    this.#set({ log: [entry, ...log].slice(0, 60), wave: wave + 1, pace });
   }
 
   // --- stream ---
@@ -320,7 +323,7 @@ export class Session {
         const reply = await this.#client.call<Executed | Failed>('execute', events.map((e) => e.sql).join(';\n'));
         if (!reply.ok) throw new Error(reply.error.message);
         await this.#refresh();
-        this.#record(speed === 'max' ? `${events.length} Änderungen` : last.title, last.sql, (reply.ms - reply.search_ms) / events.length, reply.search_ms / events.length);
+        this.#record(speed === 'max' ? `${events.length} Änderungen` : last.title, last.sql, (reply.ms - reply.search_ms) / events.length, reply.search_ms / events.length, speed);
         if (speed === 'max' && this.#state.running) {
           const rate = events.length / Math.max(0.001, reply.ms / 1000);
           this.#set({ rate: this.#state.rate === null ? rate : this.#state.rate * 0.8 + rate * 0.2 });

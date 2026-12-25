@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Proves that the differential campaign has teeth: plants one bug at a time in a copy of the engine and expects the
 # campaign to catch it. Result goes to results/mutation-check.txt.
+# Usage: scripts/mutation-check.sh [FIRST LAST] runs a part of the list and appends to the result.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -14,8 +15,13 @@ export ORACLE_PYTHON=$root/.tools/duck/bin/python CARGO_TARGET_DIR=$root/target/
 cases=${CASES:-3000}
 jobs=${JOBS:-4}
 missed=0
-: > results/mutation-check.txt
+first=${1:-1}
+last=${2:-99}
+number=0
+[ "$first" = 1 ] && : > results/mutation-check.txt
 mutate() { # name, file, original text, replacement
+  number=$((number + 1))
+  if [ "$number" -lt "$first" ] || [ "$number" -gt "$last" ]; then return; fi
   python3 - "$work/crates/undertow/src/$2" "$work/pristine/$2" "$3" "$4" <<'P'
 import sys
 target, source, old, new = sys.argv[1:]

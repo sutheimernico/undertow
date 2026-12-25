@@ -12,6 +12,8 @@ export const WAVE_MS = { manual: 850, slow: 850, fast: 140, max: 0 } as const;
 /** Below this width the flow runs downwards. */
 const NARROW = 700;
 const PADDING = 14;
+/** Room for the heading, which would otherwise cover the first table of a downward flow. */
+const HEADING = 34;
 
 function Symbol({ item, at, wave, vertical }: { item: Item; at: number; wave: number; vertical: boolean }) {
   const state = session.state.selected;
@@ -65,7 +67,7 @@ export function Chart({ state }: { state: State }) {
   const depth = useRef<HTMLCanvasElement>(null);
   const motion = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const { items, wave, running, phase } = state;
+  const { items, wave, pace, phase } = state;
 
   useLayoutEffect(() => {
     const element = frame.current;
@@ -79,12 +81,12 @@ export function Chart({ state }: { state: State }) {
   }, []);
 
   const vertical = size.width < NARROW;
-  const needed = useMemo(() => (vertical && size.width ? verticalHeight(items, size.width) + PADDING * 2 : null), [items, vertical, size.width]);
+  const needed = useMemo(() => (vertical && size.width ? verticalHeight(items, size.width) + PADDING * 2 + HEADING : null), [items, vertical, size.width]);
   const chart = useMemo(() => {
-    const placed = layout(items, size.width - PADDING * 2, (needed ?? size.height) - PADDING * 2, vertical);
+    const placed = layout(items, size.width - PADDING * 2, (needed === null ? size.height : needed - HEADING) - PADDING * 2, vertical);
     for (const item of placed.items) {
       item.x += PADDING;
-      item.y += PADDING;
+      item.y += PADDING + (needed === null ? 0 : HEADING);
     }
     return { ...placed, width: size.width, height: needed ?? size.height };
   }, [items, size, vertical, needed]);
@@ -98,8 +100,8 @@ export function Chart({ state }: { state: State }) {
     drawContours(depth.current, chart, { tint: style.getPropertyValue('--shoal'), line: style.getPropertyValue('--contour') });
   }, [shape]);
 
-  const still = running === 'max' || matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const time = timing(chart, still ? 0 : WAVE_MS[running ?? 'manual']);
+  const still = pace === 'max' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const time = timing(chart, still ? 0 : WAVE_MS[pace]);
   const latest = useRef({ chart, time });
   latest.current = { chart, time };
   useEffect(() => {

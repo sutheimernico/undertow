@@ -13,21 +13,21 @@ interface Shown {
 
 /** The view on show. New values appear when the wave on the chart arrives. */
 export function ResultPane({ state }: { state: State }) {
-  const { result, items, wave, running } = state;
+  const { result, items, wave, pace } = state;
   const [shown, setShown] = useState<Shown | null>(null);
   const delta = items.at(-1)?.delta ?? null;
 
   useEffect(() => {
     if (!result) return setShown(null);
     const next = { page: result, delta, wave };
-    const quick = running === 'max' || matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const timer = setTimeout(() => setShown(next), quick ? 0 : WAVE_MS[running ?? 'manual']);
+    const quick = pace === 'max' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const timer = setTimeout(() => setShown(next), quick ? 0 : WAVE_MS[pace]);
     // A view that was just built has nothing to wait for.
     if (wave === 0 || shown?.page.name !== result.name) setShown(next);
     return () => clearTimeout(timer);
     // `shown` only matters for the first page of a new view.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, delta, wave, running]);
+  }, [result, delta, wave, pace]);
 
   const changes = useMemo(() => pair(shown?.wave ? shown.delta : null), [shown]);
   if (!shown) {
