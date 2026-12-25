@@ -70,10 +70,14 @@ moving keys. A failure is shrunk and written to `crates/difftest/regressions`, w
 replays first; none is open, so the folder does not exist. The bugs an independent code review found have tests of their
 own in `crates/undertow/tests/engine.rs`.
 
-TOTALS_CAMPAIGN
+**18,500 random cases on the current engine, 91,887 compared states, 0 failures.** 68 % of the states had a non-empty result, so the
+comparison is not mostly nothing against nothing. 0 cases were skipped, 0 went unanswered and in 0 DuckDB contradicted
+itself. Another 8,000 cases passed on an earlier version. Every run is a line in `results/campaign.txt`;
+`scripts/campaign-total.py 3a6a9c4 f80bc34 7a9c21b` adds up the current ones.
 
 `scripts/mutation-check.sh` plants 13 bugs in the engine, one at a time, such as an outer join that never takes back
 its padded row. The campaign has to notice each of them: all 13 were caught, after 8 to 845 cases
+(`results/mutation-check.txt`).
 
 The campaign also found a wrong answer in DuckDB 2.0.1: `MAX` over a join returns 167 with its optimiser and 171 without
 it. `docs/findings/duckdb_max_over_join.py` reproduces it.
