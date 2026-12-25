@@ -4,6 +4,8 @@
 //! the incremental view, the same view without the optimiser, and a fresh evaluation must all equal DuckDB's answer.
 //! Exit code 1 is a wrong result, 2 a case DuckDB could not answer within its limits (inconclusive, never a pass), 3 an
 //! engine that ran out of its own limits.
+//! If DuckDB disagrees, it is asked again with its optimiser switched off. If that answer matches undertow, DuckDB
+//! contradicts itself: such cases are counted and printed as contested, not as passed.
 //! Failures are shrunk and written to `crates/difftest/regressions/`, which every run replays first.
 
 mod choices;
@@ -58,9 +60,9 @@ impl Oracle {
     }
 
     /// Results after setup and after every step.
-    fn run(&mut self, case: &Case) -> Answer {
+    fn run(&mut self, case: &Case, plain: bool) -> Answer {
         let setup: Vec<&String> = case.setup.iter().chain(&case.views).collect();
-        let request = json!({"setup": setup, "steps": case.steps, "query": case.query});
+        let request = json!({"setup": setup, "steps": case.steps, "query": case.query, "plain": plain});
         let mut line = String::new();
         let sent = writeln!(self.input, "{request}").and_then(|()| self.output.read_line(&mut line));
         let reply = serde_json::from_str::<Json>(&line);
@@ -171,6 +173,8 @@ enum Verdict {
     /// DuckDB rejects the generated query.
     Skip(String),
     Fail(String),
+    /// DuckDB with and without its optimiser disagree, and undertow matches the latter.
+    Contested(String),
     /// No referee, so no verdict.
     Limit(String),
 }
@@ -215,12 +219,23 @@ fn keyed(case: &Case, create: &str) -> bool {
 }
 
 fn check(case: &Case, oracle: &mut Oracle) -> Verdict {
-    let expected = match oracle.run(case) {
+    let first = compare(case, oracle, false);
+    BUSY[WORKER.get()].store(0, Ordering::Relaxed);
+    let Verdict::Fail(why) = first else { return first };
+    match compare(case, oracle, true) {
+        Verdict::Pass { .. } => Verdict::Contested(why),
+        _ => Verdict::Fail(why),
+    }
+}
+
+fn compare(case: &Case, oracle: &mut Oracle, plain: bool) -> Verdict {
+    let expected = match oracle.run(case, plain) {
         Answer::Rows(results) => results,
         Answer::Rejected(e) => return Verdict::Skip(e),
         Answer::Limit(e) => return Verdict::Limit(e),
     };
     BUSY[WORKER.get()].store(clock(), Ordering::Relaxed);
+    engine_fault();
     let (mut db, mut plain) = match (load(case, Engine::new()), load(case, Engine::without_optimiser())) {
         (Ok(a), Ok(b)) => (a, b),
         (Err(e), _) | (_, Err(e)) => return Verdict::Fail(format!("undertow rejects the case: {e}")),
@@ -274,6 +289,19 @@ fn check(case: &Case, oracle: &mut Oracle) -> Verdict {
         return Verdict::Fail(format!("operator `{}` keeps state after all rows are gone", node.label));
     }
     Verdict::Pass { steps: expected.len(), filled: expected.iter().filter(|rows| !rows.is_empty()).count() }
+}
+
+/// Stands in for an engine that hangs or eats memory, so that `test_limits.py` can prove the guard.
+fn engine_fault() {
+    match std::env::args().skip_while(|a| a != "--engine-fault").nth(1).as_deref() {
+        Some("time") => std::thread::sleep(Duration::from_secs(ENGINE_SECONDS + 5)),
+        Some("memory") => {
+            let hog = vec![1u8; (ENGINE_MB as usize + 200) << 20];
+            std::thread::sleep(Duration::from_secs(5));
+            drop(std::hint::black_box(hog));
+        }
+        _ => {}
+    }
 }
 
 /// A panic in the engine is a failure like any other and must be shrinkable.
@@ -344,6 +372,7 @@ fn main() {
                 println!("UNANSWERED {name}: {why}");
                 unanswered += 1;
             }
+            Verdict::Contested(_) => println!("CONTESTED {name}: DuckDB contradicts itself"),
             Verdict::Pass { .. } | Verdict::Skip(_) => {}
         }
     }
@@ -353,13 +382,14 @@ fn main() {
     let (next, passed, skipped, checks) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
     let nonempty = AtomicU64::new(0);
     let limits = AtomicU64::new(unanswered);
+    let contested = AtomicU64::new(0);
     let stop = AtomicBool::new(failed);
     let reasons: Mutex<std::collections::BTreeMap<String, u64>> = Mutex::default();
     let failures: Mutex<Vec<String>> = Mutex::default();
     std::thread::scope(|scope| {
         for worker in 0..jobs {
-            let (next, passed, skipped, checks, nonempty, limits) =
-                (&next, &passed, &skipped, &checks, &nonempty, &limits);
+            let (next, passed, skipped, checks, nonempty, limits, contested) =
+                (&next, &passed, &skipped, &checks, &nonempty, &limits, &contested);
             let (stop, reasons, failures) = (&stop, &reasons, &failures);
             scope.spawn(move || {
                 WORKER.set(1 + worker as usize % (BUSY.len() - 1));
@@ -374,6 +404,9 @@ fn main() {
                     let case = generate::case(&mut choices);
                     match check_safely(&case, &mut oracle) {
                         Verdict::Pass { steps, filled } => {
+                            if flag("--empties") && filled * 2 < steps {
+                                println!("EMPTY {filled}/{steps} {}", case.query);
+                            }
                             nonempty.fetch_add(filled as u64, Ordering::Relaxed);
                             passed.fetch_add(1, Ordering::Relaxed);
                             checks.fetch_add(steps as u64, Ordering::Relaxed);
@@ -382,6 +415,10 @@ fn main() {
                             skipped.fetch_add(1, Ordering::Relaxed);
                             let short: String = why.chars().take(70).collect();
                             *reasons.lock().expect("no poison").entry(short).or_default() += 1;
+                        }
+                        Verdict::Contested(why) => {
+                            contested.fetch_add(1, Ordering::Relaxed);
+                            println!("CONTESTED seed {seed}: {why}\n{}", describe(&case));
                         }
                         Verdict::Limit(why) => {
                             limits.fetch_add(1, Ordering::Relaxed);
@@ -430,12 +467,13 @@ fn main() {
         println!("skipped {n}: {why}");
     }
     println!(
-        "seed {first}: {} cases passed ({} states compared, {} of them non-empty, 3 evaluations each), {} skipped by DuckDB, {} unanswered (DuckDB limit), {} failed, {:.0} s",
+        "seed {first}: {} cases passed ({} states compared, {} of them non-empty, 3 evaluations each), {} skipped by DuckDB, {} unanswered (DuckDB limit), {} contested (DuckDB contradicts itself), {} failed, {:.0} s",
         passed.load(Ordering::Relaxed),
         checks.load(Ordering::Relaxed),
         nonempty.load(Ordering::Relaxed),
         skipped.load(Ordering::Relaxed),
         limits.load(Ordering::Relaxed),
+        contested.load(Ordering::Relaxed),
         failures.len(),
         started.elapsed().as_secs_f64()
     );

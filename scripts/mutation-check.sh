@@ -24,12 +24,18 @@ assert text.count(old) >= 1, f"mutation no longer applies: {old}"
 open(target, "w").write(text.replace(old, new, 1))
 P
   (cd "$work" && cargo build -q -j "$jobs" -p difftest 2>/dev/null)
-  if out=$("$CARGO_TARGET_DIR/debug/difftest" --cases "$cases" --jobs "$jobs" --stop-after 1 --no-save 2>&1); then
-    verdict="MISSED"; missed=1
-  else
-    verdict="caught by $(grep -o 'after [0-9]* cases' <<<"$out" | tail -1)"
-  fi
-  printf '%-44s %s\n' "$1" "${verdict/caught by after/caught after}" | tee -a results/mutation-check.txt
+  # 1 = wrong result, 3 = the engine ran over its limits: both are caught. 2 = DuckDB gave up, which says nothing about
+  # the planted bug, so it counts as neither.
+  code=0
+  out=$("$CARGO_TARGET_DIR/debug/difftest" --cases "$cases" --jobs "$jobs" --stop-after 1 --no-save 2>&1) || code=$?
+  case $code in
+    1) verdict="caught $(grep -o 'after [0-9]* cases' <<<"$out" | tail -1)" ;;
+    3) verdict="caught by limit: $(grep -o 'needs over.*' <<<"$out" | tail -1)" ;;
+    0) verdict="MISSED"; missed=1 ;;
+    2) verdict="INCONCLUSIVE, DuckDB ran into a limit"; missed=1 ;;
+    *) verdict="BROKEN RUN, exit code $code"; missed=1 ;;
+  esac
+  printf '%-44s %s\n' "$1" "$verdict" | tee -a results/mutation-check.txt
   cp "$work/pristine/$2" "$work/crates/undertow/src/$2"
 }
 mutate "join forgets delta x delta"               flow.rs 'for other in [&b.state, &b.delta]' 'for other in [&b.state]'

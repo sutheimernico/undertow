@@ -60,6 +60,7 @@ def run(case):
     timer = threading.Timer(SECONDS, con.interrupt)
     timer.start()
     try:
+        con.execute("PRAGMA disable_optimizer" if case.get("plain") else "PRAGMA enable_optimizer")
         for sql in case["setup"]:
             con.execute(sql)
         results = [rows(case["query"])]
@@ -90,5 +91,11 @@ def run(case):
 
 
 threading.Thread(target=guard, daemon=True).start()
+fault = os.environ.get("ORACLE_FAULT")  # only for test_limits.py
 for line in sys.stdin:
+    if fault == "die":
+        os._exit(1)
+    if fault == "limit":
+        print(json.dumps({"limit": "injected"}), flush=True)
+        continue
     print(json.dumps(run(json.loads(line))), flush=True)

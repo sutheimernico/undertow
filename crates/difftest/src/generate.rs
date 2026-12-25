@@ -51,20 +51,28 @@ type Column = (String, Ty);
 struct Relation {
     sql: String,
     columns: Vec<Column>,
+    /// Rough number of rows. Views over cross joins of views would otherwise grow without bound.
+    size: usize,
 }
+
+/// Rows assumed for a table, and the most any join may be expected to produce.
+const TABLE: usize = 30;
+const MOST: usize = 2500;
 
 pub struct Generator<'c> {
     c: &'c mut Choices,
     tables: Vec<Table>,
     /// Views already defined, with column types.
-    views: Vec<(String, Vec<Ty>)>,
+    views: Vec<(String, Vec<Ty>, usize)>,
+    /// Estimated size of the query generated last.
+    size: usize,
     aliases: usize,
 }
 
 const WORDS: [&str; 7] = ["a", "b", "ab", "", "B", "ä", "x_y%"];
 
 pub fn case(c: &mut Choices) -> Case {
-    let mut g = Generator { c, tables: vec![], views: vec![], aliases: 0 };
+    let mut g = Generator { c, tables: vec![], views: vec![], size: 0, aliases: 0 };
     let mut setup = Vec::new();
     for t in 0..1 + g.c.below(3) {
         let keyed = g.c.chance(50);
@@ -87,7 +95,8 @@ pub fn case(c: &mut Choices) -> Case {
         let depth = g.c.below(2);
         let (sql, types) = g.query(depth, false);
         views.push(format!("CREATE VIEW v{v} AS {sql}"));
-        g.views.push((format!("v{v}"), types));
+        let size = g.size;
+        g.views.push((format!("v{v}"), types, size));
     }
     let depth = g.c.below(3);
     let (mut query, types) = g.query(depth, true);
@@ -149,11 +158,11 @@ impl Generator<'_> {
         let name = self.tables[t].name.clone();
         let first = usize::from(self.tables[t].keyed);
         match self.c.below(24) {
-            0..11 => {
+            0..13 => {
                 let rows = 1 + self.c.below(4);
                 self.insert(t, rows)
             }
-            11..17 => {
+            13..18 => {
                 // Mostly by key: a broad condition empties the table and later transactions test nothing.
                 let filter = if self.c.chance(75) {
                     format!("c0 = {}", self.key_literal(&columns))
@@ -162,14 +171,15 @@ impl Generator<'_> {
                 };
                 format!("DELETE FROM {name} WHERE {filter}")
             }
-            17..23 => {
+            18..23 => {
                 let i = first + self.c.below(columns.len() - first);
                 let value =
                     if self.c.chance(40) { self.expr(columns[i].1, &columns, 1) } else { self.value(columns[i].1) };
                 let filter = self.filter(&columns);
                 format!("UPDATE {name} SET c{i} = {value} WHERE {filter}")
             }
-            _ => format!("DELETE FROM {name}"),
+            _ if self.c.chance(40) => format!("DELETE FROM {name}"),
+            _ => self.insert(t, 6),
         }
     }
 
@@ -192,7 +202,7 @@ impl Generator<'_> {
     fn expr(&mut self, ty: Ty, columns: &[Column], depth: usize) -> String {
         if depth == 0 || self.c.below(3) == 0 {
             return match self.column(ty, columns) {
-                Some(c) if !self.c.chance(15) => c,
+                Some(c) if !self.c.chance(8) => c,
                 _ => self.literal(ty),
             };
         }
@@ -256,6 +266,20 @@ impl Generator<'_> {
         let op = *self.c.pick(&["+", "-"]);
         let e = format!("{} {op} {}", self.expr(ty, columns, depth), self.expr(ty, columns, depth));
         if ty == Ty::Decimal { format!("CAST({e} AS DECIMAL(18,2))") } else { format!("({e})") }
+    }
+
+    /// A condition that most rows pass. Stacked random conditions leave nothing over, and empty results prove little.
+    fn loose(&mut self, columns: &[Column]) -> String {
+        let condition = self.condition(columns, 1);
+        if self.c.chance(25) {
+            return condition;
+        }
+        let (name, ty) = self.c.pick(columns).clone();
+        match self.c.below(3) {
+            0 => format!("({condition} OR {name} IS NOT NULL)"),
+            1 => format!("({condition} OR {name} <> {})", self.literal(ty)),
+            _ => format!("({condition} IS NOT TRUE)"),
+        }
     }
 
     /// Two sides of a comparison: usually a column first, and never the same text twice (`c1 < c1` tests nothing).
@@ -330,14 +354,14 @@ impl Generator<'_> {
         };
         if depth > 0 && self.c.chance(40) {
             let (sql, types) = self.query(depth - 1, false);
-            return Relation { sql: format!("({sql}) {alias}"), columns: named(&types, &alias) };
+            return Relation { sql: format!("({sql}) {alias}"), columns: named(&types, &alias), size: self.size };
         }
         let i = self.c.below(self.tables.len() + self.views.len());
-        let (name, types) = match self.tables.get(i) {
-            Some(t) => (t.name.clone(), t.columns.clone()),
+        let (name, types, size) = match self.tables.get(i) {
+            Some(t) => (t.name.clone(), t.columns.clone(), TABLE),
             None => self.views[i - self.tables.len()].clone(),
         };
-        Relation { sql: format!("{name} {alias}"), columns: named(&types, &alias) }
+        Relation { sql: format!("{name} {alias}"), columns: named(&types, &alias), size }
     }
 
     fn relation(&mut self, depth: usize) -> Relation {
@@ -346,8 +370,12 @@ impl Generator<'_> {
             let right = self.base(depth);
             let kind = *self.c.pick(&["JOIN", "LEFT JOIN", "RIGHT JOIN", "FULL JOIN", "CROSS"]);
             let both: Vec<Column> = left.columns.iter().chain(&right.columns).cloned().collect();
-            if kind == "CROSS" {
-                left = Relation { sql: format!("{}, {}", left.sql, right.sql), columns: both };
+            let product = left.size * right.size;
+            if product / 5 > MOST {
+                break;
+            }
+            if kind == "CROSS" && product <= MOST {
+                left = Relation { sql: format!("{}, {}", left.sql, right.sql), columns: both, size: product };
                 // A comma binds looser than JOIN, so nothing may follow it.
                 break;
             }
@@ -357,14 +385,23 @@ impl Generator<'_> {
                     on.push(equal);
                 }
             }
+            if on.is_empty() && product > MOST {
+                break;
+            }
+            // Few distinct values: an equality keeps about a fifth of all pairs.
+            let size = if on.is_empty() { product } else { (product / 5).max(left.size + right.size) };
+            let kind = if kind == "CROSS" { "JOIN" } else { kind };
             // DuckDB only supports FULL JOIN on equalities.
             if on.is_empty() && kind == "FULL JOIN" {
                 on.push("1 = 1".into());
             } else if on.is_empty() || (kind != "FULL JOIN" && self.c.chance(30)) {
-                on.push(self.condition(&both, 1));
+                on.push(self.loose(&both));
             }
-            left =
-                Relation { sql: format!("{} {kind} {} ON {}", left.sql, right.sql, on.join(" AND ")), columns: both };
+            left = Relation {
+                sql: format!("{} {kind} {} ON {}", left.sql, right.sql, on.join(" AND ")),
+                columns: both,
+                size,
+            };
         }
         left
     }
@@ -381,9 +418,9 @@ impl Generator<'_> {
     fn where_clause(&mut self, columns: &[Column]) -> String {
         let mut parts = Vec::new();
         for _ in 0..[0, 0, 0, 1, 1, 2][self.c.below(6)] {
-            parts.push(self.condition(columns, 1));
+            parts.push(self.loose(columns));
         }
-        if self.c.chance(12) {
+        if self.c.chance(10) {
             parts.push(self.subquery_condition(columns));
         }
         if self.c.chance(5) {
@@ -437,7 +474,21 @@ impl Generator<'_> {
             7..9 => {
                 let types: Vec<Ty> = (0..1 + self.c.below(2)).map(|_| *self.c.pick(&TYPES)).collect();
                 let op = *self.c.pick(&["UNION ALL", "UNION", "EXCEPT", "EXCEPT ALL", "INTERSECT", "INTERSECT ALL"]);
-                let (a, b) = (self.select(&types, depth, false), self.select(&types, depth, false));
+                let (a, b) = if self.c.chance(70) {
+                    // Both sides read the same rows, so that they overlap without being equal.
+                    let r = self.relation(depth);
+                    let items = self.items(&types, &r.columns);
+                    let (first, second) = (self.where_clause(&r.columns), self.where_clause(&r.columns));
+                    self.size = 2 * r.size;
+                    // Aliases only have to be unique within one side.
+                    (format!("SELECT {items} FROM {}{first}", r.sql), format!("SELECT {items} FROM {}{second}", r.sql))
+                } else {
+                    let a = self.select(&types, depth, false);
+                    let first = self.size;
+                    let b = self.select(&types, depth, false);
+                    self.size += first;
+                    (a, b)
+                };
                 (format!("{a} {op} {b}"), types)
             }
             9 => {
@@ -448,6 +499,7 @@ impl Generator<'_> {
                 keys.extend((0..types.len()).filter(|i| *i != first).map(|i| (i + 1).to_string()));
                 let limit = if self.c.chance(5) { 0 } else { 1 + self.c.below(6) };
                 let offset = if self.c.chance(30) { format!(" OFFSET {}", self.c.below(4)) } else { String::new() };
+                self.size = limit;
                 // Wrapped, so that it can be used anywhere a SELECT can.
                 (format!("SELECT * FROM ({inner} ORDER BY {} LIMIT {limit}{offset}) y", keys.join(", ")), types)
             }
@@ -461,10 +513,16 @@ impl Generator<'_> {
 
     fn select(&mut self, types: &[Ty], depth: usize, distinct: bool) -> String {
         let r = self.relation(depth);
-        let items: Vec<String> =
-            types.iter().enumerate().map(|(i, ty)| format!("{} AS c{i}", self.expr(*ty, &r.columns, 1))).collect();
+        let items = self.items(types, &r.columns);
         let filter = self.where_clause(&r.columns);
-        format!("SELECT {}{} FROM {}{filter}", if distinct { "DISTINCT " } else { "" }, items.join(", "), r.sql)
+        self.size = r.size;
+        format!("SELECT {}{items} FROM {}{filter}", if distinct { "DISTINCT " } else { "" }, r.sql)
+    }
+
+    fn items(&mut self, types: &[Ty], columns: &[Column]) -> String {
+        let items: Vec<String> =
+            types.iter().enumerate().map(|(i, ty)| format!("{} AS c{i}", self.expr(*ty, columns, 1))).collect();
+        items.join(", ")
     }
 
     fn aggregate(&mut self, depth: usize, top: bool) -> (String, Vec<Ty>) {
@@ -498,9 +556,10 @@ impl Generator<'_> {
         }
         if self.c.chance(25) {
             let (e, ty) = self.aggregate_call(&r.columns, false);
-            let op = *self.c.pick(&[">", "<", "=", "IS DISTINCT FROM"]);
+            let op = *self.c.pick(&["IS DISTINCT FROM", "IS DISTINCT FROM", ">", "<", "="]);
             sql += &format!(" HAVING {e} {op} {}", self.literal(ty));
         }
+        self.size = if groups.is_empty() { 1 } else { r.size.min(TABLE) };
         (sql, types)
     }
 
