@@ -1,4 +1,4 @@
-//! `bench [--lines N] [--updates N] [--out FILE]`: loads synthetic data, builds each view and measures single changes,
+//! `bench [--lines N] [--updates N] [--out FILE] [--only VIEW,VIEW]`: loads synthetic data, builds each view and measures single changes,
 //! batches, state size and the cases in which incremental maintenance loses.
 
 mod data;
@@ -81,6 +81,16 @@ fn memory() -> f64 {
     line.split_whitespace().nth(1).and_then(|k| k.parse::<f64>().ok()).unwrap_or(0.0) / 1024.0
 }
 
+fn available() -> String {
+    let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    info.lines().find_map(|l| l.strip_prefix("MemAvailable:")).unwrap_or_default().trim().into()
+}
+
+fn command(program: &str, args: &[&str]) -> String {
+    let out = Command::new(program).args(args).output();
+    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+}
+
 /// One realistic single-row change each: new line, corrected price, cancelled line, moved order.
 /// Statements are parsed and planned as SQL; that cost is part of the latency.
 fn change(i: i64, s: &Scale) -> String {
@@ -138,6 +148,10 @@ fn main() {
         "data": "synthetic, TPC-H-style",
         "lineitem_rows": s.lines, "orders_rows": s.orders(), "customer_rows": s.customers(),
         "load_average_at_start": std::fs::read_to_string("/proc/loadavg").unwrap_or_default().trim(),
+        "available_memory_at_start": available(),
+        "cpu_limit": std::env::var("CPU_LIMIT").unwrap_or_else(|_| "none".into()),
+        "command": std::env::args().collect::<Vec<_>>().join(" "),
+        "commit": command("git", &["describe", "--always", "--dirty"]),
         "duckdb_version": referee[0].1.as_ref().map(|d| d["version"].clone()),
     });
     let start = Instant::now();
@@ -150,7 +164,9 @@ fn main() {
 
     // Before anything changes: time a full evaluation and compare it with DuckDB on the identical dataset.
     let mut checked: BTreeMap<&str, (f64, Option<bool>)> = BTreeMap::new();
-    for (name, _, sql) in QUERIES {
+    let only: String = arg("--only", String::new());
+    let wanted = |name: &str| only.is_empty() || only.split(',').any(|o| o == name);
+    for (name, _, sql) in QUERIES.into_iter().filter(|(name, ..)| wanted(name)) {
         let start = Instant::now();
         let Some(Outcome::Rows { fields, rows: fresh }) = db.execute(sql).expect("valid").pop() else { continue };
         let elapsed = ms(start);
@@ -174,10 +190,9 @@ fn main() {
         checked.insert(name, (elapsed, verified));
     }
 
-    let only: String = arg("--only", String::new());
     let mut views = Vec::new();
     for (n, (name, what, sql)) in QUERIES.iter().enumerate() {
-        if !only.is_empty() && !only.split(',').any(|o| o == *name) {
+        if !wanted(name) {
             continue;
         }
         let start = Instant::now();
