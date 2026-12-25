@@ -4,7 +4,7 @@
 sums and rankings instead of running the query again. The same Rust engine runs natively and, as WebAssembly,
 in the browser workbench.
 
-![The workbench: one changed row travelling through a three-way join](docs/images/workbench.png)
+![The workbench: the best customer cancels every order, and the change travels to the top ten](docs/images/workbench.png)
 
 > Status: portfolio project, version 0.1. Single process, in memory, no persistence. All demo data is generated.
 
