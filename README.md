@@ -109,7 +109,20 @@ table above, and it pays for speed with memory. When a change touches a large pa
 
 DuckDB ran with one thread here; the times with more threads are in the result files.
 
-BROWSER_SPEED
+**In the browser**, the same engine as WebAssembly with 1,000,000 order lines, 2,000 changes per view, limited to
+**1 core with turbo off** (Chromium 159.0.8154.6):
+
+| View | one change p50 | p99 | recompute undertow | every price changes | memory, tables included |
+|---|--:|--:|--:|--:|--:|
+| revenue per region, 3-way join | 0.1 ms | 1.1 ms | 2,729 ms | 7,664 ms | 270 MB |
+| top 10 customers | 0.1 ms | 0.6 ms | 2,930 ms | 9,320 ms | 273 MB |
+| customers without orders, LEFT JOIN | 0 ms | 0.3 ms | 502 ms | 3,286 ms | 174 MB |
+| MIN, MAX and AVG | 0.1 ms | 0.3 ms | 633 ms | 3,816 ms | 148 MB |
+| running total per month | 0.1 ms | 0.3 ms | 1,755 ms | 6,550 ms | 231 MB |
+
+The browser clock only resolves 0.1 ms, so the medians are an upper bound rather than a precise value. These times
+include finding the rows and writing the reply, but not drawing. Command: `node e2e/bench.ts` in `web`, result:
+`results/browser-1000000.json`.
 
 10 million rows are not measured yet.
 
