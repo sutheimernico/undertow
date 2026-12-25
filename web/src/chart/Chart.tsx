@@ -173,6 +173,7 @@ export function Chart({ state }: { state: State }) {
         </h2>
       )}
       {phase === 'loading' && <p className="chart-note">Rechnet alles einmal durch …</p>}
+      {state.error && state.view && <p className="chart-note stale">{`Zeigt noch ${state.view}`}</p>}
       {state.busy && <p className="chart-note busy" role="status">{`${state.busy} …`}</p>}
     </div>
   );

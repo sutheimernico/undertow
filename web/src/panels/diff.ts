@@ -1,4 +1,5 @@
-import type { Cell, Delta } from '../engine/types';
+import type { Cell, Column, Delta } from '../engine/types';
+import { cell, plural } from '../format';
 
 export interface Change {
   /** Old values by column; empty for a row that is new. */
@@ -42,4 +43,24 @@ export function turnover(delta: Delta | null): { entered: Cell[][]; left: Cell[]
   const gone = pair(swapped);
   const left = swapped.rows.flatMap(([w, cells]) => (w > 0 && lookup(gone, cells)?.isNew ? [cells] : []));
   return { entered, left };
+}
+
+/** What the last change did to the result, in one line. For screens where the result itself is out of sight. */
+export function answer(delta: Delta | null, columns: Column[]): string {
+  if (!delta) return 'Das Ergebnis bleibt gleich.';
+  const label = Math.max(0, columns.findIndex((c) => c.type === 'TEXT'));
+  const names = (rows: Cell[][]) => rows.map((r) => r[label] ?? '–').join(', ');
+  const moved = turnover(delta);
+  if (moved && moved.entered.length + moved.left.length > 0 && moved.entered.length <= 2 && moved.left.length <= 2) {
+    return [moved.entered.length > 0 && `Neu: ${names(moved.entered)}`, moved.left.length > 0 && `Raus: ${names(moved.left)}`].filter(Boolean).join('. ');
+  }
+  const added = delta.rows.filter(([w]) => w > 0);
+  const row = added[0]?.[1];
+  const first = moved && added.length === 1 && row ? [...(lookup(pair(delta), row)?.before ?? [])][0] : undefined;
+  if (row && first) {
+    const [k, old] = first;
+    const type = columns[k]?.type ?? 'TEXT';
+    return `${row[label] ?? '–'}: ${cell(old, type)} → ${cell(row[k] ?? null, type)}`;
+  }
+  return `Im Ergebnis: ${plural(Math.max(delta.plus, delta.minus), 'Zeile', 'Zeilen')} geändert.`;
 }

@@ -47,9 +47,7 @@ export function ResultPane({ state }: { state: State }) {
     <section className="pane result" aria-label="Ergebnis">
       <div className="pane-head">
         <h2>{page.name}</h2>
-      </div>
-      <div className="pane-note">
-        <span>
+        <span className="total">
           {plural(page.total, 'Zeile', 'Zeilen')}
           {page.total > page.rows.length && `, die ersten ${page.rows.length} sind zu sehen`}
         </span>
@@ -65,7 +63,7 @@ export function ResultPane({ state }: { state: State }) {
         <p className="quiet">Das Ergebnis ist leer. Sobald eine Zeile passt, steht sie hier.</p>
       ) : (
         <div className="grid-scroll">
-          <table className="grid" data-testid="result">
+          <table className={page.columns.length > 3 ? 'grid cards' : 'grid'} data-testid="result">
             <thead>
               <tr>
                 {page.columns.map((c, i) => (
@@ -84,8 +82,8 @@ export function ResultPane({ state }: { state: State }) {
                       const old = change?.before.get(i);
                       const number = isNumeric(c.type) && !isId(c.name);
                       return (
-                        <td key={i} className={number ? 'number' : ''} data-changed={old === undefined ? undefined : true} title={old === undefined ? undefined : `vorher ${cell(old, c.type)}`}>
-                          {old !== undefined && page.columns.length <= 3 && <s>{cell(old, c.type)}</s>}
+                        <td key={i} data-label={c.name} className={number ? 'number' : ''} data-changed={old === undefined ? undefined : true} title={old === undefined ? undefined : `vorher ${cell(old, c.type)}`}>
+                          {old !== undefined && <s>{cell(old, c.type)}</s>}
                           {isId(c.name) ? (cells[i] ?? '–') : cell(cells[i] ?? null, c.type)}
                         </td>
                       );

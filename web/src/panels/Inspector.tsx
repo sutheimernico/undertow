@@ -15,8 +15,8 @@ function Rows({ rows, columns, signed }: { rows: WeightedRow[]; columns: Column[
           <tr>
             <th className="sign">{signed ? '±' : 'mal'}</th>
             {columns.map((c, i) => (
-              <th key={i} className={isNumeric(c.type) ? 'number' : ''}>
-                {c.name}
+              <th key={i} className={isNumeric(c.type) && !isId(c.name) ? 'number' : ''}>
+                {c.name.replaceAll(' * ', ' × ')}
               </th>
             ))}
           </tr>
@@ -26,7 +26,7 @@ function Rows({ rows, columns, signed }: { rows: WeightedRow[]; columns: Column[
             <tr key={i} className={signed ? (weight > 0 ? 'plus' : 'minus') : ''}>
               <td className="sign">{signed ? (weight > 0 ? `+${weight}` : `−${-weight}`) : weight}</td>
               {columns.map((c, k) => (
-                <td key={k} data-label={c.name} className={isNumeric(c.type) ? 'number' : ''}>
+                <td key={k} data-label={c.name} className={isNumeric(c.type) && !isId(c.name) ? 'number' : ''}>
                   {show(cells[k] ?? null, c)}
                 </td>
               ))}
@@ -73,6 +73,12 @@ export function Inspector({ item, wave }: { item: Item; wave: number }) {
       <header>
         <h2>{item.text.title}</h2>
         <Info label={item.text.title}>{item.text.explain}</Info>
+        {item.touched !== null && node && (
+          <p className="total">
+            <b>{plural(item.touched, 'Zeile', 'Zeilen')} angefasst</b>
+            {node.nanos !== undefined && `, ${duration(node.nanos / 1e6)}`}
+          </p>
+        )}
         {item.text.detail && <p className="detail">{item.text.detail}</p>}
       </header>
       {node && (
@@ -96,14 +102,8 @@ export function Inspector({ item, wave }: { item: Item; wave: number }) {
               weitergegeben
               <Info label="weitergegeben">Zeilen, die sich am Ergebnis dieses Schritts geändert haben. Eine Korrektur zählt doppelt: alte Zeile raus, neue rein.</Info>
             </dt>
-            <dd>{count(node.out ?? 0)}</dd>
-          </div>
-          <div>
-            <dt>
-              Rechenzeit
-              <Info label="Rechenzeit">Zeit dieses Schritts für die letzte Änderung, gemessen in diesem Browser.</Info>
-            </dt>
-            <dd>{node.nanos === undefined ? '–' : duration(node.nanos / 1e6)}</dd>
+            {/* An index hands on what came in; the engine books that under the join. */}
+            <dd>{count((item.size === 'index' ? node.in : node.out) ?? 0)}</dd>
           </div>
         </dl>
       )}

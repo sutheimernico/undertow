@@ -245,6 +245,7 @@ for (const width of [1440, 1280, 820, 390]) {
   test(`no sideways scrolling and no overlapping names at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 1280 ? 800 : 900 });
     await open(page);
+    await expect(page.getByText('Beispieldaten, frei erfunden')).toBeVisible();
     for (const name of NAMES) {
       await page.getByRole('button', { name, exact: true }).click();
       await page.waitForTimeout(1300);
@@ -287,9 +288,17 @@ for (const width of [1440, 1280, 820, 390]) {
         const step = `${name}: ${await symbols.nth(i).getAttribute('aria-label')}`;
         const wide = () =>
           page.evaluate(() =>
-            [...document.querySelectorAll('.inspector, .inspector .grid-scroll, .scroller')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.className} ${e.scrollWidth} > ${e.clientWidth}`),
+            [...document.querySelectorAll('.inspector, .shores .inspector .grid-scroll, .result .grid-scroll, .scroller')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.className} ${e.scrollWidth} > ${e.clientWidth}`),
           );
         expect.soft(await wide(), step).toEqual([]);
+        // Chart, headline and facts of the inspector must tell the same numbers.
+        const rows = symbols.nth(i).locator('.rows');
+        if ((await inspector.locator('.facts').count()) && (await rows.count())) {
+          const facts = (await inspector.locator('.facts dd').allInnerTexts()).map((n) => Number(n.replaceAll('.', '')));
+          const total = Number((await inspector.locator('.total b').innerText()).replace(/\D/g, ''));
+          expect.soft((facts[0] ?? 0) + (facts[1] ?? 0), step).toBe(total);
+          if (await symbols.nth(i).evaluate((e) => e.classList.contains('index'))) expect.soft(facts[2], step).toBe(facts[0]);
+        }
         const kept = inspector.getByRole('tab', { name: 'Merkt sich' });
         if (await kept.count()) {
           await kept.click();

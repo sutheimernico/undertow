@@ -3,11 +3,12 @@ import { along, curve, type Layout } from './layout';
 
 /** Grid spacing of the depth field in px. */
 const GRID = 7;
-const LEVELS = [0.22, 0.42, 0.66, 0.94, 1.26, 1.62, 2.02, 2.46];
+const LEVELS = [0.2, 0.4, 0.64, 0.88, 1.12, 1.36, 1.6, 1.84];
 
 /**
  * Depth contours of the chart. The depth is data: every operator digs a basin as deep as the logarithm of the rows it
- * keeps, and the connections run in a shallow channel.
+ * keeps, and the connections run in a shallow channel. Basins do not add up, otherwise a step that keeps nothing would
+ * look deep only because it lies between two large tables.
  */
 export function drawContours(canvas: HTMLCanvasElement, chart: Layout, colours: { tint: string; line: string }) {
   const ratio = window.devicePixelRatio || 1;
@@ -22,7 +23,7 @@ export function drawContours(canvas: HTMLCanvasElement, chart: Layout, colours: 
   for (const item of chart.items) {
     if (item.held > 0) {
       const size = Math.log10(item.held + 1);
-      wells.push({ x: item.x, y: item.y, depth: 0.25 + size * 0.34, spread: 30 + size * 9 });
+      wells.push({ x: item.x, y: item.y, depth: 0.25 + size * 0.34, spread: 26 + size * 7 });
     }
   }
   for (const edge of chart.edges) {
@@ -31,7 +32,7 @@ export function drawContours(canvas: HTMLCanvasElement, chart: Layout, colours: 
     const n = Math.max(2, Math.round(length / 26));
     for (let i = 0; i <= n; i++) {
       const [x, y] = along(points, i / n);
-      wells.push({ x, y, depth: 0.2, spread: 25 });
+      wells.push({ x, y, depth: 0.4, spread: 25 });
     }
   }
 
@@ -46,15 +47,16 @@ export function drawContours(canvas: HTMLCanvasElement, chart: Layout, colours: 
       for (let column = x0; column <= x1; column++) {
         const dx = (column - 1) * GRID - x;
         const dy = (row - 1) * GRID - y;
-        field[row * columns + column] = (field[row * columns + column] ?? 0) + depth * Math.exp(-(dx * dx + dy * dy) / (2 * spread * spread));
+        field[row * columns + column] = (field[row * columns + column] ?? 0) + (depth * Math.exp(-(dx * dx + dy * dy) / (2 * spread * spread))) ** 4;
       }
     }
   }
+  // The fourth root of the summed fourth powers is a smooth maximum.
   // A slow swell keeps the lines from looking like circles drawn with a compass.
   for (let row = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++) {
       const swell = Math.sin(column * 0.16 + row * 0.07) + Math.sin(row * 0.19 - column * 0.05);
-      field[row * columns + column] = (field[row * columns + column] ?? 0) * (1 + swell * 0.07);
+      field[row * columns + column] = Math.sqrt(Math.sqrt(field[row * columns + column] ?? 0)) * (1 + swell * 0.04);
     }
   }
 

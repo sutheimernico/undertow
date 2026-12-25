@@ -339,7 +339,7 @@ export class Session {
         const reply = await this.#client.call<Executed | Failed>('execute', events.map((e) => e.sql).join(';\n'));
         if (!reply.ok) throw new Error(reply.error.message);
         await this.#refresh();
-        this.#record(speed === 'max' ? `${events.length} Änderungen` : last.title, last.sql, (reply.ms - reply.search_ms) / events.length, reply.search_ms / events.length, speed);
+        this.#record(speed === 'max' ? `Letzte von ${events.length} Änderungen` : last.title, last.sql, (reply.ms - reply.search_ms) / events.length, reply.search_ms / events.length, speed);
         if (speed === 'max' && this.#state.running) {
           const rate = events.length / Math.max(0.001, reply.ms / 1000);
           this.#set({ rate: this.#state.rate === null ? rate : this.#state.rate * 0.8 + rate * 0.2 });

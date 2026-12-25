@@ -1,5 +1,6 @@
 import { count, duration } from '../format';
 import type { State } from '../session';
+import { answer } from './diff';
 import { Info } from './Info';
 
 /** "10.700-mal so viele", with two significant digits: more would pretend precision. */
@@ -44,7 +45,9 @@ export function Comparison({ state }: { state: State }) {
           </dt>
           <dd data-testid="touched">{count(last.touched)}</dd>
           <dd className="unit">
-            Zeilen{last.touched > 0 && `, ${duration(last.ms)}`}
+            {/* At full speed the rows are those of the last change, the time is the average of its batch. */}
+            {state.pace === 'max' ? 'Zeilen zuletzt, im Schnitt ' : 'Zeilen'}
+            {last.touched > 0 && `${state.pace === 'max' ? '' : ', '}${duration(last.ms)}`}
             {last.search > 1 && last.search > last.ms && `, dazu ${duration(last.search)} Suche`}
           </dd>
         </div>
@@ -66,6 +69,7 @@ export function Comparison({ state }: { state: State }) {
       <p className="verdict" data-testid="verdict">
         {text}
       </p>
+      <p className="answer">{answer(state.items.at(-1)?.delta ?? null, state.result?.columns ?? [])}</p>
     </div>
   );
 }
