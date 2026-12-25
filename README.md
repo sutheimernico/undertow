@@ -6,6 +6,10 @@ in the browser workbench.
 
 ![The workbench: the best customer cancels every order, and the change travels to the top ten](docs/images/workbench.png)
 
+More pictures: [an operator opened](docs/images/inspector.png), [the case undertow loses](docs/images/loses.png),
+[changes at full speed](docs/images/running.png), [an SQL error with its repair](docs/images/sql-error.png),
+[on a phone](docs/images/phone.png).
+
 > Status: portfolio project, version 0.1. Single process, in memory, no persistence. All demo data is generated.
 
 ## Quickstart
@@ -127,6 +131,9 @@ DuckDB ran with one thread here; the times with more threads are in the result f
 The browser clock only resolves 0.1 ms, so the medians are an upper bound rather than a precise value. These times
 include finding the rows and writing the reply, but not drawing. Command: `node e2e/bench.ts` in `web`, result:
 `results/browser-1000000.json`.
+
+The animation was measured on a real GPU as well (Intel Iris Xe, turbo off, CPU at 80 %, "Top 10 Kunden" while changes
+ran): 16.7 ms per frame at the median and 33 ms at p95, over 238 frames. This was a manual measurement without a script.
 
 10 million rows are not measured yet.
 

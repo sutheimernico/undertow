@@ -25,14 +25,16 @@ art for the idea; no code is taken from it.
 Works: the SQL engine (native and WASM), the difftest against DuckDB, the workbench with six scenarios, benchmarks and
 campaign scripts. Results with the commands that produce them are in the README and in `results/`.
 
-Reviews: an independent code review (15 findings: 13 fixed, the other 2 are limits in the README) and two design reviews
-(3.4, then 3.9 of 5, "not passed, but close"; findings of both worked in, no third review).
+Reviews: an independent code review (15 findings: 13 fixed, the other 2 are limits in the README) and three design reviews
+(3.4, 3.9, then 3.8 and 3.9 in the two passes of the third; target 4.0 not reached). The six small findings of the last
+pass are fixed but were not marked again.
 
 Open, in this order:
 1. Benchmark with 10 million rows (`scripts/bench.sh 10000000`), needs about 6 GB of free memory. No claim until then.
 2. A longer differential campaign (`scripts/campaign.sh 301 310 9000 4`).
-3. Captions of joins can be crossed by a line of the chart; the halo keeps them readable.
-4. A human look at the motion on a real GPU. All automatic checks used software rendering.
+3. Left over from the design reviews: contour lines run behind some captions, invented names end in numbers that look
+   like ids of other rows, the type scale is flat (heading 21 px, text 13 to 16 px), the last SQL line is cut at
+   1280 x 800, step dots on the chart are only 28 px wide on phones.
 
 ## 4 Decisions
 | Date | Decision | Why |
