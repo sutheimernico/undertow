@@ -63,7 +63,20 @@ LIMIT, window functions with QUALIFY, views on views, transactions.
 
 ## Plumb Line: is it right?
 
-RESULTS_CORRECTNESS
+`crates/difftest` invents tables, rows, views, a query and a series of changes, and compares the result after every step
+with DuckDB, which calculates the same query from scratch. Each state is evaluated three ways: incrementally with the
+optimised plan, incrementally with the plain plan, and from scratch. Some cases add rollbacks, split transactions and
+moving keys. A failure is shrunk and written to `crates/difftest/regressions`, which every run
+replays first; none is open, so the folder does not exist. The bugs an independent code review found have tests of their
+own in `crates/undertow/tests/engine.rs`.
+
+TOTALS_CAMPAIGN
+
+`scripts/mutation-check.sh` plants 13 bugs in the engine, one at a time, such as an outer join that never takes back
+its padded row. The campaign has to notice each of them: TOTALS_MUTATION
+
+The campaign also found a wrong answer in DuckDB 2.0.1: `MAX` over a join returns 167 with its optimiser and 171 without
+it. `docs/findings/duckdb_max_over_join.py` reproduces it.
 
 ## How fast is it?
 

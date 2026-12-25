@@ -1,5 +1,13 @@
-join forgets delta x delta                   caught after 17 cases
-outer join never unpads                      caught after 25 cases
-residual match count ignores deletions       caught after 521 cases
-NULL join keys match each other              caught after 38 cases
-MIN/MAX ignore deletions                     caught after 477 cases
+join forgets delta x delta                   caught after 8 cases
+outer join never unpads                      caught after 13 cases
+residual match count ignores deletions       caught after 122 cases
+NULL join keys match each other              caught after 9 cases
+MIN/MAX ignore deletions                     caught after 246 cases
+COUNT(DISTINCT) counts every copy            caught after 17 cases
+SUM over only NULLs is 0                     caught after 32 cases
+EXCEPT ALL behaves like EXCEPT               caught after 98 cases
+top-k window off by one                      caught after 50 cases
+RANK counts like DENSE_RANK                  caught after 683 cases
+LEFT JOIN condition pushed as filter         caught after 313 cases
+filter pushed below global aggregate         caught after 845 cases
+NULLS FIRST ignored                          caught after 27 cases
