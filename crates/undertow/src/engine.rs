@@ -44,7 +44,7 @@ pub struct View {
 }
 
 enum Relation {
-    Table(Table),
+    Table(Box<Table>),
     View(Box<View>),
 }
 
@@ -313,7 +313,7 @@ impl Engine {
 
     pub fn tables(&self) -> impl Iterator<Item = (usize, &Table)> {
         self.relations.iter().enumerate().filter_map(|(i, r)| match r {
-            Some(Relation::Table(t)) => Some((i, t)),
+            Some(Relation::Table(t)) => Some((i, &**t)),
             _ => None,
         })
     }
@@ -537,7 +537,7 @@ impl Engine {
             columns[*i].not_null = true;
         }
         let table = Table { name: name.name.clone(), columns, primary_key, rows: Index::default(), total: 0 };
-        self.relations.push(Some(Relation::Table(table)));
+        self.relations.push(Some(Relation::Table(Box::new(table))));
         Ok(Outcome::Done(format!("Table `{}` created", name.name)))
     }
 

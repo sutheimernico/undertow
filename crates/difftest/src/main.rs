@@ -120,7 +120,7 @@ fn watch_engine() {
             let since = b.load(Ordering::Relaxed);
             since > 0 && clock().saturating_sub(since) > ENGINE_SECONDS * 1000
         });
-        if hangs || pages * 4096 >> 20 > ENGINE_MB {
+        if hangs || (pages * 4096) >> 20 > ENGINE_MB {
             let why = if hangs { format!("over {ENGINE_SECONDS} s") } else { format!("over {ENGINE_MB} MB") };
             println!("ENGINE LIMIT: undertow needs {why} for one case");
             std::process::exit(3);

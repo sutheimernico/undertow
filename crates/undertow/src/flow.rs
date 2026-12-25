@@ -60,6 +60,8 @@ pub struct Node {
     pub stats: Stats,
 }
 
+/// A graph has a few dozen nodes, so the size of the largest variant does not matter.
+#[allow(clippy::large_enum_variant)]
 pub enum Op {
     Map(Map),
     Plus,
@@ -659,14 +661,17 @@ impl Groups {
 
     fn read(&self, id: u32) -> Totals {
         let words = &self.words[id as usize * self.width..][..self.width];
-        let sum = |c: &[u64]| (u128::from(c[2]) << 64 | u128::from(c[1])) as i128;
-        Totals { rows: words[0] as i64, measures: words[1..].chunks_exact(3).map(|c| (c[0] as i64, sum(c))).collect() }
+        let sum = |c: &[u64; 3]| (u128::from(c[2]) << 64 | u128::from(c[1])) as i128;
+        Totals {
+            rows: words[0] as i64,
+            measures: words[1..].as_chunks::<3>().0.iter().map(|c| (c[0] as i64, sum(c))).collect(),
+        }
     }
 
     fn write(&mut self, id: u32, t: &Totals) {
         let slot = self.slot(id);
         slot[0] = t.rows as u64;
-        for (c, (count, sum)) in slot[1..].chunks_exact_mut(3).zip(&t.measures) {
+        for (c, (count, sum)) in slot[1..].as_chunks_mut::<3>().0.iter_mut().zip(&t.measures) {
             c.copy_from_slice(&[*count as u64, *sum as u128 as u64, (*sum as u128 >> 64) as u64]);
         }
     }

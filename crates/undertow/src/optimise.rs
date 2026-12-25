@@ -409,7 +409,7 @@ fn prune(plan: Plan, want: &[usize]) -> Plan {
             if calls.is_empty() {
                 return prune(*input, want);
             }
-            let kept = if calls.iter().any(|c| depends_on_ties(c)) {
+            let kept = if calls.iter().any(depends_on_ties) {
                 // Rows with equal sort keys are ordered by the whole input row, so the row must stay whole.
                 (0..base).collect()
             } else {

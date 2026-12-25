@@ -1173,10 +1173,13 @@ fn attach_scalars(mut plan: Plan, scalars: Vec<Plan>) -> Plan {
     plan
 }
 
+/// Partition, order and the numbered calls that share them.
+type WindowNode = (Vec<Expr>, Vec<SortKey>, Vec<(usize, WindowCall)>);
+
 /// Adds window operators (one per distinct partitioning and order), then QUALIFY.
 fn finish(mut plan: Plan, windows: Vec<WindowSlot>, qualify: Vec<Expr>, exprs: &mut Vec<Expr>) -> Plan {
     let mut positions = vec![0; windows.len()];
-    let mut nodes: Vec<(Vec<Expr>, Vec<SortKey>, Vec<(usize, WindowCall)>)> = Vec::new();
+    let mut nodes: Vec<WindowNode> = Vec::new();
     for (i, w) in windows.into_iter().enumerate() {
         match nodes.iter_mut().find(|(p, o, _)| *p == w.partition && *o == w.order) {
             Some(node) => node.2.push((i, w.call)),

@@ -516,7 +516,7 @@ impl Parser<'_> {
             return Err(Error::syntax("SELECT has no columns", self.span()).hint("Write `*` or a column list."));
         }
         let items = self.comma(Self::select_item)?;
-        let from = if self.eat("from") { Some(self.from_list()?) } else { None };
+        let from = if self.eat("from") { Some(self.parse_from_list()?) } else { None };
         let filter = self.where_clause()?;
         let mut group_by = Vec::new();
         if self.eat("group") {
@@ -556,10 +556,10 @@ impl Parser<'_> {
         if self.eat("as") || bare { self.ident("an alias").map(Some) } else { Ok(None) }
     }
 
-    fn from_list(&mut self) -> Result<From> {
-        let mut left = self.from_joins()?;
+    fn parse_from_list(&mut self) -> Result<From> {
+        let mut left = self.parse_from_joins()?;
         while self.eat_sym(",") {
-            let right = self.from_joins()?;
+            let right = self.parse_from_joins()?;
             left = Self::cross(left, right, self.prev_span());
         }
         Ok(left)
@@ -569,8 +569,8 @@ impl Parser<'_> {
         From::Join { left: Box::new(left), right: Box::new(right), kind: JoinKind::Inner, on: JoinOn::None, span }
     }
 
-    fn from_joins(&mut self) -> Result<From> {
-        let mut left = self.from_item()?;
+    fn parse_from_joins(&mut self) -> Result<From> {
+        let mut left = self.parse_from_item()?;
         let mut chain = 0;
         loop {
             chain += 1;
@@ -580,7 +580,7 @@ impl Parser<'_> {
             let start = self.span();
             if self.eat("cross") {
                 self.expect("join")?;
-                let right = self.from_item()?;
+                let right = self.parse_from_item()?;
                 left = Self::cross(left, right, start.to(self.prev_span()));
                 continue;
             }
@@ -599,7 +599,7 @@ impl Parser<'_> {
                 self.eat("outer");
             }
             self.expect("join")?;
-            let right = self.from_item()?;
+            let right = self.parse_from_item()?;
             let on = if self.eat("on") {
                 JoinOn::Expr(self.expr()?)
             } else if self.eat("using") {
@@ -612,7 +612,7 @@ impl Parser<'_> {
         }
     }
 
-    fn from_item(&mut self) -> Result<From> {
+    fn parse_from_item(&mut self) -> Result<From> {
         if self.eat_sym("(") {
             if self.is_word("select") || self.is_word("with") || self.is_sym("(") {
                 let query = Box::new(self.query()?);
@@ -621,7 +621,7 @@ impl Parser<'_> {
                 let alias = self.ident("an alias for the subquery")?;
                 return Ok(From::Query { query, alias, columns: self.optional_ident_list()? });
             }
-            let inner = self.nested(Self::from_list)?;
+            let inner = self.nested(Self::parse_from_list)?;
             self.expect_sym(")")?;
             return Ok(inner);
         }

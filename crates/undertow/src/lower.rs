@@ -303,8 +303,9 @@ impl Builder {
         let l = self.arrange(left, &left_keys, &keep_left, outer_left);
         let r = self.arrange(right, &right_keys, &keep_right, outer_right);
 
+        type Wrap = fn(usize) -> Pick;
         let find = |i: usize| -> Pick {
-            let (side, i, field, key): (_, _, fn(usize) -> Pick, fn(usize) -> Pick) = if i < split {
+            let (side, i, field, key): (_, _, Wrap, Wrap) = if i < split {
                 (&l, i, Pick::Left, Pick::LeftKey)
             } else {
                 (&r, i - split, Pick::Right, Pick::RightKey)

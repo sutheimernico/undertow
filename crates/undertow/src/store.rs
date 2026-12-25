@@ -17,12 +17,12 @@ pub fn hash(bytes: &[u8]) -> u32 {
         (m as u64) ^ (m >> 64) as u64
     }
     let mut h = K ^ bytes.len() as u64;
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        h = mix(h, u64::from_le_bytes(chunk.try_into().expect("chunk of 8")));
+    let (chunks, rest) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        h = mix(h, u64::from_le_bytes(*chunk));
     }
     let mut tail = [0u8; 8];
-    tail[..chunks.remainder().len()].copy_from_slice(chunks.remainder());
+    tail[..rest.len()].copy_from_slice(rest);
     h = mix(h, u64::from_le_bytes(tail));
     (mix(h, K) >> 32) as u32
 }
