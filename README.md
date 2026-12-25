@@ -116,7 +116,7 @@ DuckDB ran with one thread here; the times with more threads are in the result f
 |---|--:|--:|--:|--:|--:|
 | revenue per region, 3-way join | 0.1 ms | 1.1 ms | 2,729 ms | 7,664 ms | 270 MB |
 | top 10 customers | 0.1 ms | 0.6 ms | 2,930 ms | 9,320 ms | 273 MB |
-| customers without orders, LEFT JOIN | 0 ms | 0.3 ms | 502 ms | 3,286 ms | 174 MB |
+| customers without orders, LEFT JOIN | under 0.1 ms | 0.3 ms | 502 ms | 3,286 ms | 174 MB |
 | MIN, MAX and AVG | 0.1 ms | 0.3 ms | 633 ms | 3,816 ms | 148 MB |
 | running total per month | 0.1 ms | 0.3 ms | 1,755 ms | 6,550 ms | 231 MB |
 

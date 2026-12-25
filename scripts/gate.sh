@@ -15,5 +15,10 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm build
-pnpm e2e
-echo "gate green on $(git rev-parse --short HEAD)"
+# SKIP_E2E=1 leaves out the browser tests, for machines where they have to run separately.
+if [ "${SKIP_E2E:-0}" = 1 ]; then
+  echo "gate green on $(git rev-parse --short HEAD), WITHOUT the end-to-end tests"
+else
+  pnpm e2e
+  echo "gate green on $(git rev-parse --short HEAD)"
+fi

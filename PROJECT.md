@@ -20,16 +20,19 @@ art for the idea; no code is taken from it.
 - Workbench: live dataflow graph, operator inspection, cell editing, scenarios, positioned SQL errors.
 
 ## 3 Status
-2026-12-25, branch `feat/v1`, nothing pushed.
+2026-12-25, branch `feat/v1`, nothing pushed. Version 0.1 is complete except for the open points.
 
-Works: the SQL engine (native and WASM), the difftest against DuckDB, the workbench with six scenarios, benchmark and
-campaign scripts. Independent code review (15 findings, 13 fixed, 2 listed as limits in the README) and design review
-(verdict at the time "not passed yet", 3.4 of 5; its findings are worked in, a second review has not happened).
+Works: the SQL engine (native and WASM), the difftest against DuckDB, the workbench with six scenarios, benchmarks and
+campaign scripts. Results with the commands that produce them are in the README and in `results/`.
+
+Reviews: an independent code review (15 findings: 13 fixed, the other 2 are limits in the README) and two design reviews
+(3.4, then 3.9 of 5, "not passed, but close"; findings of both worked in, no third review).
 
 Open, in this order:
-1. Differential campaign on the engine after the review fixes. The 8,000 cases in `results/campaign.txt` ran before them.
-2. All 13 planted bugs on the final engine: `scripts/mutation-check.sh`.
-3. Benchmarks up to 1 million rows, then 10 million if memory allows. No claim about 10 million rows until then.
+1. Benchmark with 10 million rows (`scripts/bench.sh 10000000`), needs about 6 GB of free memory. No claim until then.
+2. A longer differential campaign (`scripts/campaign.sh 301 310 9000 4`).
+3. Captions of joins can be crossed by a line of the chart; the halo keeps them readable.
+4. A human look at the motion on a real GPU. All automatic checks used software rendering.
 
 ## 4 Decisions
 | Date | Decision | Why |
