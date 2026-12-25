@@ -50,7 +50,7 @@ function Symbol({ item, at, wave, vertical }: { item: Item; at: number; wave: nu
         </span>
       )}
       {!land && item.size !== 'minor' && (
-        <span className="caption">
+        <span className="caption" style={{ maxWidth: item.room }}>
           {item.size === 'major' && <strong>{item.text.title}</strong>}
           {item.size === 'major' && item.text.detail && <span className="condition">{item.text.detail}</span>}
           {item.held > 0 && <em>{plain(item.held)}</em>}

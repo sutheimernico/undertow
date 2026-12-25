@@ -22,6 +22,8 @@ export interface Item {
   layer: number;
   x: number;
   y: number;
+  /** Width the caption may take before it runs into the one next to it, in px. */
+  room: number;
 }
 
 export interface Edge {
@@ -40,6 +42,8 @@ export interface Layout {
   vertical: boolean;
 }
 
+const CAPTION = 128;
+
 /** Room each symbol needs along the flow, in px. */
 const ALONG: Record<Size, number> = { table: 136, major: 132, index: 70, minor: 34, result: 150 };
 const ALONG_VERTICAL: Record<Size, number> = { table: 74, major: 92, index: 56, minor: 28, result: 74 };
@@ -56,7 +60,7 @@ const hasRows = (delta: Delta | undefined) => (delta && delta.plus + delta.minus
 export function connect(graphs: Graph[]): Item[] {
   const items = new Map<string, Item>();
   const output = new Map(graphs.map((g) => [g.name, `${g.name}/${g.nodes.length - 1}`]));
-  const blank = { layer: 0, x: 0, y: 0 };
+  const blank = { layer: 0, x: 0, y: 0, room: CAPTION };
   graphs.forEach((graph, position) => {
     const relationId = (r: GraphRelation) => output.get(r.name) ?? `table/${r.name}`;
     for (const relation of graph.relations) {
@@ -172,6 +176,11 @@ export function layout(items: Item[], width: number, height: number, vertical: b
     const along = centres[item.layer] ?? 0;
     const side = (((lane.get(item.id) ?? 0) + 0.5) * across) / Math.max(1, lanes);
     [item.x, item.y] = vertical ? [side, along] : [along, side];
+  }
+  const named = items.filter((i) => i.size !== 'minor');
+  for (const item of named) {
+    const next = named.filter((i) => i !== item && Math.abs(i.y - item.y) < 90).map((i) => Math.abs(i.x - item.x));
+    item.room = vertical ? CAPTION : Math.max(48, Math.min(CAPTION, ...next.map((distance) => distance - 14)));
   }
   const edges = items.flatMap((to) =>
     to.inputs.flatMap((id, i) => {

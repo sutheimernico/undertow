@@ -1,2 +1,86 @@
-# undertow
-Incremental SQL engine in Rust and WebAssembly. Work in progress; see `PROJECT.md`.
+# Undertow
+
+**SQL views that calculate only what changed.** Change one row of ten million and Undertow follows that one row through
+joins, sums and rankings instead of running the query again. The same Rust engine runs natively and, as WebAssembly,
+in the browser workbench.
+
+![The workbench: one changed row travelling through a three-way join](docs/images/workbench.png)
+
+> Status: portfolio project, version 0.1. Single process, in memory, no persistence. All demo data is generated.
+
+## Quickstart
+
+```bash
+scripts/start.sh          # needs Rust, Node and pnpm; serves http://127.0.0.1:5310
+```
+
+As a library:
+
+```rust
+let mut db = undertow::Engine::new();
+db.execute("CREATE TABLE sales (id INT PRIMARY KEY, region TEXT, amount DECIMAL(12,2));
+            CREATE VIEW totals AS SELECT region, SUM(amount) AS total FROM sales GROUP BY region;
+            INSERT INTO sales VALUES (1, 'North', 10.50), (2, 'South', 4.00);
+            DELETE FROM sales WHERE id = 1")?;
+assert_eq!(db.query("SELECT * FROM totals")?.len(), 1);
+```
+
+## The workbench
+
+| Name | What it shows |
+|---|---|
+| **Wake** | The path of one change through the dataflow, with the rows each operator touched. The depth contours are data: the more rows an operator keeps, the deeper its basin. |
+| **Soundings** | Rows touched by the change against rows a recomputation would read, drawn to scale. It also says when incremental loses. |
+| **Swell** | A stream of orders, returns and price changes at three speeds. |
+
+Edit any cell and watch what follows. Click an operator for its last delta and what it remembers. SQL errors are
+underlined, explained and, where possible, repaired with one click.
+
+## How it works
+
+```
+SQL ─ lexer ─ parser ─ binder/types ─ logical plan ─ optimiser ─ lowering ─▶ dataflow
+                                                                              │
+INSERT/UPDATE/DELETE ─▶ transaction ─▶ Z-set delta ─▶ operators ─▶ view delta ┘─▶ views on views
+```
+
+- **Z-sets.** A change is a set of rows with signed weights; an update is −1 old, +1 new. Bilinear operators follow
+  `Δ(A⋈B) = ΔA⋈B + A⋈ΔB + ΔA⋈ΔB`.
+- **Correct under deletion.** Outer joins keep match counts and take the padded row back when a partner arrives. MIN/MAX
+  keep ordered multisets, SUM and AVG use exact 128-bit integers, so retractions never drift.
+- **Atomic.** Operators keep their changes pending and commit only after the whole graph succeeded.
+- **Compact state.** One byte format serves equality, hashing and ordering. Rows live in pages that never move and hash
+  tables grow in small steps, so growth does not stall an update.
+
+The theory is DBSP: Budiu, Chajed, McSherry, Ryzhyk, Tannen, *DBSP: Automatic Incremental View Maintenance for Rich
+Query Languages*, VLDB 2023 ([arXiv 2203.16684](https://arxiv.org/abs/2203.16684)). **Prior art:**
+[Feldera](https://www.feldera.com) is the production system by its authors, and Materialize and RisingWave solve the
+same problem on servers. Undertow is an independent, small implementation; no code was taken from any of them.
+
+**SQL covered:** SELECT with expressions and three-valued logic, all joins, GROUP BY with SUM, COUNT, AVG, MIN, MAX,
+DISTINCT and FILTER, HAVING, DISTINCT, UNION/EXCEPT/INTERSECT (ALL), subqueries, EXISTS and IN, CTEs, ORDER BY with
+LIMIT, window functions with QUALIFY, views on views, transactions.
+
+## Plumb Line: is it right?
+
+RESULTS_CORRECTNESS
+
+## How fast is it?
+
+RESULTS_SPEED
+
+## Limits
+
+- `SUM` and `AVG` over DOUBLE are refused, because floating-point retractions drift. Use DECIMAL.
+- `NOT IN (SELECT …)` and recursive CTEs are not supported.
+- A window without PARTITION BY recalculates its whole list for every change.
+- UPDATE and DELETE find their rows by primary key; any other condition scans the table.
+- Division by zero is NULL, as in DuckDB.
+- One thread, one process, everything in memory.
+
+## Repository
+
+`crates/undertow` engine without dependencies · `crates/undertow-wasm` browser interface · `crates/difftest` campaign
+against DuckDB · `crates/bench` benchmarks · `web` workbench · `results` everything measured · `scripts/gate.sh` all checks
+
+MIT licence.

@@ -35,6 +35,7 @@ const PLAIN: Record<Exclude<OperatorKind, 'join'>, [string, string]> = {
 /** Engine expressions in short, readable form. */
 export function readable(text: string): string {
   return text
+    .replace(/\bcase when .* end\b/g, 'CASE …')
     .replace(/\btrunc(month|year|quarter)\(([^)]*)\)/g, (_, unit: string, arg: string) => {
       const german: Record<string, string> = { month: 'Monat', year: 'Jahr', quarter: 'Quartal' };
       return `${german[unit]} von ${arg}`;
