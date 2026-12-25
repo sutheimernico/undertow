@@ -168,7 +168,7 @@ h2 small { font-size: 14px; font-weight: 400; color: var(--ink-soft); margin-lef
 @keyframes arrive-minor { from { stroke: var(--ink); fill: var(--ink); } }
 @keyframes arrive-minor-again { from { stroke: var(--ink); fill: var(--ink); } }
 /* At full speed waves outrun any fade. */
-[data-still] .rows { animation: none; }
+.chart[data-still] :is(.rows, .body, .land) { animation: none; }
 @keyframes arrive { from { stroke: var(--ink); border-color: var(--ink); } }
 @keyframes arrive-again { from { stroke: var(--ink); border-color: var(--ink); } }
 .land { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 5px 12px 6px; border: 1.5px solid var(--ink); border-radius: 4px; background: var(--sheet); display: grid; line-height: 1.2; white-space: nowrap; text-align: center; }

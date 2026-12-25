@@ -103,7 +103,7 @@ export function Chart({ state }: { state: State }) {
   const [more, setMore] = useState(false);
   const look = () => {
     const box = scroller.current;
-    setMore(box !== null && box.scrollWidth - box.clientWidth - box.scrollLeft > 4);
+    setMore(box !== null && box.scrollWidth - box.clientWidth - box.scrollLeft > 24);
   };
   useLayoutEffect(look, [chart.width, size.width]);
 
