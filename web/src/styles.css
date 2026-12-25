@@ -209,11 +209,11 @@ h2 small { font-size: 14px; font-weight: 400; color: var(--ink-soft); margin-lef
 .inspector .grid-scroll { min-height: 130px; margin: 0 -16px; }
 
 /* --- tabs --- */
-.tabs { flex: none; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .tabs button { min-height: 44px; padding: 0 10px; color: var(--ink-soft); white-space: nowrap; position: relative; }
 .tabs [aria-selected='true'] { color: var(--ink); font-weight: 600; }
 .tabs [aria-selected='true']::after { content: ''; position: absolute; inset: auto 10px 6px; height: 2px; background: var(--ink); }
-.inspector .tabs { margin: 0 -10px; }
+.inspector .tabs { flex: none; margin: 0 -10px; }
 
 /* --- tables --- */
 .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -271,7 +271,7 @@ h2 small { font-size: 14px; font-weight: 400; color: var(--ink-soft); margin-lef
   .brief { background: none; }
   .desk { background: var(--paper); }
   .sea { order: 1; border-top: 1px solid var(--ink); }
-  .actions { order: 0; padding: 0 16px 14px; background: var(--sheet); display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; align-items: start; }
+  .actions { order: 0; padding: 0 16px 14px; background: none; display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; align-items: start; }
   .actions h2:nth-of-type(2) { grid-area: 1 / 2; margin-top: 0; }
   .actions .speeds { grid-area: 2 / 2; }
   .actions .rate { grid-area: 3 / 2; }

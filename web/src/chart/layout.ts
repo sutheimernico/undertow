@@ -51,6 +51,9 @@ const ALONG: Record<Size, number> = { table: 136, major: 132, index: 70, minor: 
 const RIGID: Record<Size, number> = { table: 104, major: 78, index: 48, minor: 18, result: 140 };
 const ALONG_VERTICAL: Record<Size, number> = { table: 74, major: 92, index: 56, minor: 28, result: 74 };
 
+/** The box of the result is as wide as its name. */
+const rigid = (item: Item) => (item.size === 'result' ? Math.min(RIGID.result, 34 + item.text.title.length * 7) : RIGID[item.size]);
+
 const sizeOf = (node: GraphNode, last: boolean): Size => {
   if (node.kind === 'output') return last ? 'result' : 'major';
   if (node.kind === 'index') return 'index';
@@ -159,16 +162,15 @@ export function layout(items: Item[], width: number, height: number, vertical: b
   };
   place(sink);
 
-  const columnsFor = (sizes: Record<Size, number>) =>
-    Array.from({ length: layers }, (_, layer) => Math.max(...items.filter((i) => i.layer === layer).map((i) => sizes[i.size])));
+  const columnsFor = (size: (item: Item) => number) => Array.from({ length: layers }, (_, layer) => Math.max(...items.filter((i) => i.layer === layer).map(size)));
   const total = (widths: number[]) => widths.reduce((a, b) => a + b, 0);
-  let columns = columnsFor(vertical ? ALONG_VERTICAL : ALONG);
+  let columns = columnsFor((i) => (vertical ? ALONG_VERTICAL : ALONG)[i.size]);
   const available = vertical ? height : width;
   if (!vertical && total(columns) > available) {
     // Boxes and symbols keep their size; only the water between them can shrink.
-    const rigid = columnsFor(RIGID);
-    const share = Math.max(0, (available - total(rigid)) / (total(columns) - total(rigid)));
-    columns = columns.map((full, i) => (rigid[i] ?? 0) + (full - (rigid[i] ?? 0)) * share);
+    const least = columnsFor(rigid);
+    const share = Math.max(0, (available - total(least)) / (total(columns) - total(least)));
+    columns = columns.map((full, i) => (least[i] ?? 0) + (full - (least[i] ?? 0)) * share);
   }
   const natural = total(columns);
   // On paper that is too wide the symbols spread, but not until they lose touch with each other.
@@ -202,9 +204,8 @@ export function layout(items: Item[], width: number, height: number, vertical: b
 /** Smallest paper on which nothing collides, as [width, height]. Bigger graphs scroll. */
 export function smallest(items: Item[], vertical: boolean): [number, number] {
   const probe = layout(items.map((i) => ({ ...i })), 1, 1, vertical);
-  const sizes = vertical ? ALONG_VERTICAL : RIGID;
   const columns = new Map<number, number>();
-  for (const i of probe.items) columns.set(i.layer, Math.max(columns.get(i.layer) ?? 0, sizes[i.size]));
+  for (const i of probe.items) columns.set(i.layer, Math.max(columns.get(i.layer) ?? 0, vertical ? ALONG_VERTICAL[i.size] : rigid(i)));
   const flow = [...columns.values()].reduce((a, b) => a + b, 0);
   return vertical ? [probe.lanes * 112, flow] : [flow, probe.lanes * 88];
 }

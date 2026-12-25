@@ -373,8 +373,8 @@ export class Session {
     const rowsOf = (sign: number) => new Map((delta?.rows ?? []).flatMap(([w, cells]): [string, Cell[]][] => (w * sign > 0 && cells[0] ? [[cells[0], cells]] : [])));
     const [added, removed] = [rowsOf(1), rowsOf(-1)];
     const fresh = new Set([...added.keys()].filter((id) => !removed.has(id)));
-    // A change to the whole table is visible anyway; lifting its first rows would only shuffle them.
-    const lifted = lift && added.size <= 10 ? [...added.keys()] : [...fresh].filter((id) => !known.has(id));
+    // A change to most of the table is visible anyway; lifting its first rows would only shuffle them.
+    const lifted = lift && (delta?.plus ?? 0) < table.total / 2 ? [...added.keys()].slice(0, 10) : [...fresh].filter((id) => !known.has(id));
     const ids = [...new Set([...lifted, ...table.rows.map((r) => r.id)])].slice(0, SHOWN + 10);
     const page = await this.#client.call<{ total: number; rows: (Cell[] | null)[] }>('find', `${table.name}\n${ids.join(',')}`);
     const before = new Map(table.rows.map((r) => [r.id, r.cells]));
