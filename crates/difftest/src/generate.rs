@@ -171,6 +171,8 @@ impl Generator<'_> {
                 };
                 format!("DELETE FROM {name} WHERE {filter}")
             }
+            // Keys move too. The offset keeps them unique, see `keyed` in main.rs.
+            18 if first == 1 => format!("UPDATE {name} SET c0 = c0 + 1000 WHERE c0 = {}", self.key_literal(&columns)),
             18..23 => {
                 let i = first + self.c.below(columns.len() - first);
                 let value =

@@ -215,7 +215,12 @@ fn keyed(case: &Case, create: &str) -> bool {
         }
     }
     let update = format!("UPDATE {name} SET c0 ");
-    next > 0 && !case.steps.iter().flatten().any(|s| s.starts_with(&update))
+    next > 0
+        && !case
+            .steps
+            .iter()
+            .flatten()
+            .any(|s| s.starts_with(&update) && !s.starts_with(&format!("{update}= c0 + 1000 ")))
 }
 
 fn check(case: &Case, oracle: &mut Oracle) -> Verdict {
@@ -242,8 +247,17 @@ fn compare(case: &Case, oracle: &mut Oracle, plain: bool) -> Verdict {
     };
     for (i, want) in expected.iter().enumerate() {
         if i > 0 {
-            let script = format!("BEGIN; {}; COMMIT", case.steps[i - 1].join("; "));
-            for engine in [&mut db, &mut plain] {
+            let step = case.steps[i - 1].join("; ");
+            // What was rolled back must leave no trace in anything that follows.
+            if case.query.len() % 3 == 0
+                && let Err(e) = db.execute(&format!("BEGIN; {step}; ROLLBACK"))
+            {
+                return Verdict::Fail(format!("step {i}: rolled back run fails: {e}"));
+            }
+            let script = format!("BEGIN; {step}; COMMIT");
+            // One tick per statement has to end in the same place as one tick for all of them.
+            let split = if case.query.len() % 3 == 1 { step } else { script.clone() };
+            for (engine, script) in [(&mut db, script), (&mut plain, split)] {
                 if let Err(e) = engine.execute(&script) {
                     return Verdict::Fail(format!("step {i}: undertow fails: {e}"));
                 }
@@ -368,12 +382,12 @@ fn main() {
                 println!("REGRESSION {name}: {why}\n{}", describe(&case));
                 failed = true;
             }
-            Verdict::Limit(why) => {
+            Verdict::Limit(why) | Verdict::Skip(why) => {
                 println!("UNANSWERED {name}: {why}");
                 unanswered += 1;
             }
             Verdict::Contested(_) => println!("CONTESTED {name}: DuckDB contradicts itself"),
-            Verdict::Pass { .. } | Verdict::Skip(_) => {}
+            Verdict::Pass { .. } => {}
         }
     }
     println!("{} known regressions replayed", known.len());
@@ -424,7 +438,7 @@ fn main() {
                             limits.fetch_add(1, Ordering::Relaxed);
                             println!("UNANSWERED seed {seed}: {why}\n{}", describe(&case));
                         }
-                        Verdict::Fail(_) => {
+                        Verdict::Fail(original) => {
                             let deadline = Instant::now() + Duration::from_secs(60);
                             let minimal = shrink(choices.used(), 1500, |c| {
                                 if Instant::now() > deadline {
@@ -434,8 +448,17 @@ fn main() {
                                 let case = generate::case(&mut choices);
                                 matches!(check_safely(&case, &mut oracle), Verdict::Fail(_)).then(|| choices.used())
                             });
-                            let case = generate::case(&mut Choices::replay(minimal.clone()));
-                            let Verdict::Fail(why) = check_safely(&case, &mut oracle) else { continue };
+                            let small = generate::case(&mut Choices::replay(minimal.clone()));
+                            // A failure that does not come back is still a failure, so report the original then.
+                            let (case, why) = match check_safely(&small, &mut oracle) {
+                                Verdict::Fail(why) => (small, why),
+                                _ => (
+                                    case,
+                                    format!(
+                                        "{original}\nNot reproducible after shrinking; this is seed {seed} in full."
+                                    ),
+                                ),
+                            };
                             let numbers: Vec<String> = minimal.iter().map(u32::to_string).collect();
                             let text = format!(
                                 "-- choices {}\n-- {}\n{}",
@@ -480,7 +503,9 @@ fn main() {
     if failed || !failures.is_empty() {
         std::process::exit(1);
     }
-    if limits.load(Ordering::Relaxed) > 0 {
+    // No verdict is not a pass. Single rejected queries are normal for a random generator, many are not.
+    let unjudged = skipped.load(Ordering::Relaxed) * 200 > cases;
+    if unjudged || contested.load(Ordering::Relaxed) > 0 || limits.load(Ordering::Relaxed) > 0 {
         std::process::exit(2);
     }
 }
