@@ -19,9 +19,10 @@ export function verdict(touched: number, base: number): { text: string; loses: b
 export function Comparison({ state }: { state: State }) {
   const last = state.log[0];
   if (!last) {
+    const building = state.scenario !== null && state.scenario.view !== state.view;
     return (
       <div className="comparison">
-        <p className="verdict">{state.phase === 'loading' ? `Legt ${count(state.lines)} Positionen an …` : 'Ändere etwas. Dann siehst du, was es kostet.'}</p>
+        <p className="verdict">{state.phase === 'loading' ? `Legt ${count(state.lines)} Positionen an …` : building ? 'Baut die View …' : 'Ändere etwas. Dann siehst du, was es kostet.'}</p>
       </div>
     );
   }

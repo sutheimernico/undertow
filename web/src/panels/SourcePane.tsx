@@ -56,7 +56,8 @@ function EditableCell({ row, column, index, table, keyName }: { row: TableRow; c
   }
   return (
     <td className={isNumeric(column.type) && !isId(column.name) ? 'number' : ''} data-changed={old === undefined ? undefined : true}>
-      <button type="button" title="Ändern" onClick={() => setDraft(editText(value, column))}>
+      <button type="button" title="Ändern" aria-label={old === undefined ? undefined : `${text}, vorher ${cell(old, column.type)}`} onClick={() => setDraft(editText(value, column))}>
+        {old !== undefined && <s>{isId(column.name) ? (old ?? '–') : cell(old, column.type)}</s>}
         {text}
       </button>
     </td>

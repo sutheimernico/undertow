@@ -172,7 +172,7 @@ export class Session {
 
   choose(scenario: Scenario) {
     this.stop();
-    this.#set({ scenario, sql: scenario.script, error: null, selected: null });
+    this.#set({ scenario, sql: scenario.script, error: null, selected: null, log: [] });
     return this.#run(() => this.#apply(scenario.script), 'Baut die View').then(() => this.#firstChange());
   }
 

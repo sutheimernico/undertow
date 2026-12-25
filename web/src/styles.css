@@ -209,7 +209,7 @@ h2 small { font-size: 14px; font-weight: 400; color: var(--ink-soft); margin-lef
 .inspector .grid-scroll { min-height: 130px; margin: 0 -16px; }
 
 /* --- tabs --- */
-.tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.tabs { flex: none; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .tabs button { min-height: 44px; padding: 0 10px; color: var(--ink-soft); white-space: nowrap; position: relative; }
 .tabs [aria-selected='true'] { color: var(--ink); font-weight: 600; }
 .tabs [aria-selected='true']::after { content: ''; position: absolute; inset: auto 10px 6px; height: 2px; background: var(--ink); }

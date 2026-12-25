@@ -159,7 +159,7 @@ test('Swell changes the result until it is stopped', async ({ page }) => {
   const full = page.getByRole('button', { name: 'Volle Kraft' });
   const before = await result(page).innerText();
   await full.click();
-  await expect(page.getByText(/Änderungen pro Sekunde, gemessen/)).toBeVisible();
+  await expect(page.getByText(/Änderungen pro Sekunde in diesem Browser/)).toBeVisible();
   await expect.poll(() => result(page).innerText()).not.toBe(before);
   await full.click();
   await page.waitForTimeout(600);

@@ -48,7 +48,7 @@ const CAPTION = 128;
 /** Room each symbol needs along the flow, in px. */
 const ALONG: Record<Size, number> = { table: 136, major: 132, index: 70, minor: 34, result: 150 };
 /** What a symbol needs at the very least before it runs into the next one. */
-const RIGID: Record<Size, number> = { table: 104, major: 78, index: 52, minor: 18, result: 140 };
+const RIGID: Record<Size, number> = { table: 104, major: 78, index: 48, minor: 18, result: 140 };
 const ALONG_VERTICAL: Record<Size, number> = { table: 74, major: 92, index: 56, minor: 28, result: 74 };
 
 const sizeOf = (node: GraphNode, last: boolean): Size => {

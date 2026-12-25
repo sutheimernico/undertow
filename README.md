@@ -1,7 +1,7 @@
 # Undertow
 
-**SQL views that calculate only what changed.** Change one row of ten million and Undertow follows that one row through
-joins, sums and rankings instead of running the query again. The same Rust engine runs natively and, as WebAssembly,
+**SQL views that calculate only what changed.** Change one row and Undertow follows that row through joins,
+sums and rankings instead of running the query again. The same Rust engine runs natively and, as WebAssembly,
 in the browser workbench.
 
 ![The workbench: one changed row travelling through a three-way join](docs/images/workbench.png)
@@ -47,7 +47,7 @@ INSERT/UPDATE/DELETE ─▶ transaction ─▶ Z-set delta ─▶ operators ─�
 - **Z-sets.** A change is a set of rows with signed weights; an update is −1 old, +1 new. Bilinear operators follow
   `Δ(A⋈B) = ΔA⋈B + A⋈ΔB + ΔA⋈ΔB`.
 - **Correct under deletion.** Outer joins keep match counts and take the padded row back when a partner arrives. MIN/MAX
-  keep ordered multisets, SUM and AVG use exact 128-bit integers, so retractions never drift.
+  keep ordered multisets, SUM and AVG add exact 192-bit integers, so retractions never drift.
 - **Atomic.** Operators keep their changes pending and commit only after the whole graph succeeded.
 - **Compact state.** One byte format serves equality, hashing and ordering. Rows live in pages that never move and hash
   tables grow in small steps, so growth does not stall an update.
@@ -74,7 +74,12 @@ RESULTS_SPEED
 - `SUM` and `AVG` over DOUBLE are refused, because floating-point retractions drift. Use DECIMAL.
 - `NOT IN (SELECT …)` and recursive CTEs are not supported.
 - A window without PARTITION BY recalculates its whole list for every change.
-- UPDATE and DELETE find their rows by primary key; any other condition scans the table.
+- `ROWS k PRECEDING` costs O(n·k) for every partition that changes.
+- UPDATE and DELETE find their rows by primary key; any other condition scans the table. The workbench names that search
+  time separately, and its row counts leave it out.
+- An expression that overflows stops the statement, and whether a row reaches that expression can depend on the plan.
+  Unlike DuckDB, views that nobody reads are kept up to date too, so they can also refuse a change.
+- Rows are limited to 1 MB.
 - Division by zero is NULL, as in DuckDB.
 - One thread, one process, everything in memory.
 
