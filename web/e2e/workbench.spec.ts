@@ -49,7 +49,10 @@ test('the header is the sum of the numbers on the chart, in every scenario', asy
   await open(page);
   for (const name of NAMES) {
     await page.getByRole('button', { name, exact: true }).click();
-    await page.waitForTimeout(1500);
+    // While the view is being built there is no comparison yet, and no table may still show the change before.
+    await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-current', 'true');
+    await touched(page).waitFor();
+    await expect(page.locator('.moves button').first()).toBeEnabled();
     const steps = await page.locator('.symbol[data-touched]').evaluateAll((all) => all.map((e) => Number((e as HTMLElement).dataset.touched)));
     expect(steps.length, name).toBeGreaterThan(3);
     expect(number(await touched(page).innerText()), name).toBe(steps.reduce((a, b) => a + b, 0));

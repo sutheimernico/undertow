@@ -29,7 +29,7 @@ export function Actions({ state }: { state: State }) {
       </h2>
       <div className="speeds" role="group" aria-label="Tempo der Änderungen">
         {SPEEDS.map(([speed, label]) => (
-          <button type="button" key={speed} aria-pressed={state.running === speed} disabled={state.phase !== 'ready'} onClick={() => session.run(speed)}>
+          <button type="button" key={speed} aria-pressed={state.running === speed} disabled={state.phase !== 'ready' || (state.running === null && state.busy !== null)} onClick={() => session.run(speed)}>
             {label}
           </button>
         ))}

@@ -69,6 +69,8 @@ export function connect(graphs: Graph[]): Item[] {
     for (const relation of graph.relations) {
       const id = relationId(relation);
       if (items.has(id)) continue;
+      // A table still remembers a change from before the view was built. The view has not seen that one.
+      const delta = graph.live ? hasRows(relation.delta) : null;
       items.set(id, {
         ...blank,
         id,
@@ -79,8 +81,8 @@ export function connect(graphs: Graph[]): Item[] {
         node: null,
         relation,
         held: relation.rows,
-        touched: hasRows(relation.delta) && relation.delta ? relation.delta.plus + relation.delta.minus : null,
-        delta: hasRows(relation.delta),
+        touched: delta && delta.plus + delta.minus,
+        delta,
         inputs: [],
       });
     }
