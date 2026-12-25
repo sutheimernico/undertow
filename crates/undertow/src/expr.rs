@@ -89,9 +89,9 @@ impl Expr {
     }
 
     pub fn cast(self, to: Type) -> Self {
-        // Precision is only checked when a value is stored, so equal scales need no work.
         if self.ty == to
-            || (matches!((self.ty, to), (Type::Decimal { .. }, Type::Decimal { .. })) && self.ty.scale() == to.scale())
+            || matches!((self.ty, to), (Type::Decimal { precision: p, scale: s }, Type::Decimal { precision, scale })
+                if s == scale && p <= precision)
         {
             return Expr { ty: to, ..self };
         }
@@ -166,10 +166,17 @@ impl Expr {
         if let Kind::Column(i) = self.kind { Some(i) } else { None }
     }
 
-    /// Whether evaluation can fail on ordinary data (text that does not parse). Such expressions must not be moved
+    /// Whether evaluation can fail on ordinary data (text that does not parse, a number too big for its new type). Such expressions must not be moved
     /// below a filter or join that might have removed the offending row. Overflow past 38 digits is not counted.
     pub fn can_fail(&self) -> bool {
-        matches!(&self.kind, Kind::Cast(e) if e.ty == Type::Text) || self.children().into_iter().any(Expr::can_fail)
+        let narrows = |from: Type| match (from, self.ty) {
+            (Type::Text, _) => true,
+            (Type::Decimal { .. } | Type::Double, Type::Int) => true,
+            (Type::Double | Type::Int, Type::Decimal { precision, .. }) => precision < 38,
+            (Type::Decimal { precision: p, .. }, Type::Decimal { precision, .. }) => precision < p,
+            _ => false,
+        };
+        matches!(&self.kind, Kind::Cast(e) if narrows(e.ty)) || self.children().into_iter().any(Expr::can_fail)
     }
 
     pub fn eval<'a>(&'a self, row: Row<'a, '_>) -> Result<Datum<'a>> {
@@ -190,7 +197,10 @@ impl Expr {
             Kind::IsNull(e) => Datum::Bool(e.eval(row)?.is_null()),
             Kind::Binary(op, a, b) => {
                 let (a, b) = (a.eval(row)?, b.eval(row)?);
-                if a.is_null() || b.is_null() { Datum::Null } else { binary(*op, a, b)? }
+                match if a.is_null() || b.is_null() { Datum::Null } else { binary(*op, a, b)? } {
+                    Datum::Int(days) if self.ty == Type::Date => Datum::Int(types::check_date(days)?),
+                    value => value,
+                }
             }
             Kind::Same(a, b) => {
                 let (a, b) = (a.eval(row)?, b.eval(row)?);
@@ -329,6 +339,16 @@ fn double_to_int(d: f64, scale: u8) -> Result<i128> {
 }
 
 pub fn cast<'a>(value: Datum<'a>, from: Type, to: Type) -> Result<Datum<'a>> {
+    let out = convert(value, from, to)?;
+    let fits = match (&out, to) {
+        (Datum::Int(v), Type::Int) => i64::try_from(*v).is_ok(),
+        (Datum::Int(v), Type::Decimal { precision, .. }) => precision >= 38 || v.abs() < pow10(precision),
+        _ => true,
+    };
+    if fits { Ok(out) } else { Err(Error::runtime(format!("{} does not fit {}", out.display(to), to.name()))) }
+}
+
+fn convert<'a>(value: Datum<'a>, from: Type, to: Type) -> Result<Datum<'a>> {
     use Type::*;
     let bad = |v: &str| Error::runtime(format!("`{v}` is not a valid {}", to.name()));
     Ok(match (value, to) {
@@ -412,6 +432,8 @@ fn call<'a>(f: Func, args: &'a [Expr], row: Row<'a, '_>, ty: Type) -> Result<Dat
         (Func::Substr, Datum::Text(t)) => {
             let Datum::Int(start) = next() else { return Ok(Datum::Null) };
             let len = if let Datum::Int(n) = next() { n.max(0) } else { i128::MAX };
+            // A negative start counts from the end.
+            let start = if start < 0 { start + t.chars().count() as i128 + 1 } else { start };
             // Positions are 1-based; a start before the text still consumes length, as in the standard.
             let end = start.saturating_add(len);
             let kept = t.chars().zip(1i128..).filter(|(_, i)| *i >= start && *i < end).map(|(c, _)| c);

@@ -19,3 +19,5 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+# A wrong number is worse than a stopped engine, and the check costs little.
+overflow-checks = true

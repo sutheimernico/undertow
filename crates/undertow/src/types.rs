@@ -140,7 +140,7 @@ pub fn parse_decimal(s: &str, scale: u8) -> Option<i128> {
     }
     value = value.checked_mul(pow10(scale - keep as u8))?;
     if frac.as_bytes().get(keep).is_some_and(|b| *b >= b'5') {
-        value += 1;
+        value = value.checked_add(1)?;
     }
     Some(if negative { -value } else { value })
 }
@@ -152,7 +152,61 @@ pub fn rescale(v: i128, from: u8, to: u8) -> Result<i128> {
     }
     let unit = pow10(from - to);
     let (quotient, rest) = (v / unit, v % unit);
-    Ok(if rest.abs() * 2 >= unit { quotient + v.signum() } else { quotient })
+    // Not `rest * 2 >= unit`: at scale 38 that overflows.
+    Ok(if rest.abs() >= unit - rest.abs() { quotient + v.signum() } else { quotient })
+}
+
+/// Days since 1970 that the calendar functions can show: years -9999 to 9999.
+pub fn check_date(days: i128) -> Result<i128> {
+    if (FIRST_DAY..=LAST_DAY).contains(&days) {
+        Ok(days)
+    } else {
+        Err(Error::runtime("A date is outside the years -9999 to 9999"))
+    }
+}
+
+const FIRST_DAY: i128 = -4_371_587;
+const LAST_DAY: i128 = 2_932_896;
+
+/// A sum that cannot overflow on the way: whether a statement succeeds must not depend on the order of the rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wide {
+    high: i64,
+    low: u128,
+}
+
+impl Wide {
+    pub fn from_words([a, b, c]: [u64; 3]) -> Self {
+        Wide { high: c as i64, low: u128::from(b) << 64 | u128::from(a) }
+    }
+
+    pub fn words(self) -> [u64; 3] {
+        [self.low as u64, (self.low >> 64) as u64, self.high as u64]
+    }
+
+    #[must_use]
+    pub fn plus(self, other: Wide) -> Wide {
+        let (low, carry) = self.low.overflowing_add(other.low);
+        Wide { high: self.high.wrapping_add(other.high).wrapping_add(i64::from(carry)), low }
+    }
+
+    /// `v * w` in full.
+    pub fn product(v: i128, w: i64) -> Wide {
+        let (magnitude, times) = (v.unsigned_abs(), u128::from(w.unsigned_abs()));
+        let below = (magnitude & u128::from(u64::MAX)) * times;
+        let above = (magnitude >> 64) * times;
+        let sum = Wide { high: 0, low: below }.plus(Wide { high: (above >> 64) as i64, low: above << 64 });
+        if (v < 0) == (w < 0) { sum } else { Wide { high: !sum.high, low: !sum.low }.plus(Wide { high: 0, low: 1 }) }
+    }
+
+    pub fn exact(self) -> Result<i128> {
+        let value = self.low as i128;
+        if self.high == (value >> 127) as i64 { Ok(value) } else { Err(overflow()) }
+    }
+
+    pub fn to_double(self) -> f64 {
+        self.exact().map_or_else(|_| self.high as f64 * 2f64.powi(128) + self.low as f64, |v| v as f64)
+    }
 }
 
 pub fn overflow() -> Error {
@@ -185,7 +239,7 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 /// Dates outside years -9999..=9999 do not come from the calendar functions; clamp so formatting never overflows.
 fn civil(days: i128) -> (i64, u32, u32) {
-    civil_from_days(days.clamp(-4_400_000, 2_932_896) as i64)
+    civil_from_days(days.clamp(FIRST_DAY, LAST_DAY) as i64)
 }
 
 pub fn date_parts(days: i128) -> (i64, u32, u32) {
@@ -234,5 +288,25 @@ mod tests {
         assert_eq!(format_decimal(-5, 2), "-0.05");
         assert_eq!(rescale(-250, 2, 0).unwrap(), -3);
         assert_eq!(rescale(249, 2, 0).unwrap(), 2);
+    }
+}
+
+#[cfg(test)]
+mod wide_tests {
+    use super::*;
+
+    #[test]
+    fn wide_sums_are_exact_beyond_128_bits() {
+        let big = i128::MAX;
+        for (v, w) in [(big, 1), (-big, 3), (i128::MIN, -5), (7, -9), (0, -1), (-1, 1 << 40), (big, i64::MIN / 2)] {
+            let twice = Wide::product(v, w).plus(Wide::product(v, w));
+            // Taking everything back leaves exactly zero, whatever happened in between.
+            assert_eq!(twice.plus(Wide::product(v, -(w + 1))).plus(Wide::product(v, -(w - 1))), Wide::default());
+            assert_eq!(Wide::from_words(twice.words()), twice);
+        }
+        assert_eq!(Wide::product(-12, 5).exact().unwrap(), -60);
+        assert!(Wide::product(big, 2).exact().is_err());
+        assert_eq!(Wide::product(big, 2).plus(Wide::product(big, -1)).exact().unwrap(), big);
+        assert!((Wide::product(-big, 4).to_double() / (-4.0 * big as f64) - 1.0).abs() < 1e-12);
     }
 }

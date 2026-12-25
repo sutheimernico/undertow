@@ -14,12 +14,12 @@ use std::collections::BTreeSet;
 
 use crate::batch::Batch;
 use crate::codec::{Row, encode, encode_null, encode_sort};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::expr::{Expr, to_double};
 use crate::plan::{AggFunc, Field, WindowFunc};
 use crate::sql::ast::{Frame, JoinKind, SetOp};
 use crate::store::{Index, KeyMap, Ordered, Weights, merge};
-use crate::types::{Datum, overflow};
+use crate::types::{Datum, Wide, overflow, pow10};
 
 /// Where an operator takes a delta from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -121,7 +121,7 @@ impl Flow {
             let rows_in = inputs.iter().map(|b| b.len()).sum();
             let mut run =
                 Run { inputs: &inputs, nodes, mode, first: !self.initialised, probed: 0, ends: &mut self.ends };
-            let result = op.step(&mut run, &nodes[i].inputs, &mut out);
+            let result = op.step(&mut run, &nodes[i].inputs, &mut out).and_then(|()| out.check());
             let probed = run.probed;
             let node = &mut self.nodes[i];
             node.op = op;
@@ -393,6 +393,10 @@ struct Side<'a> {
     other: &'a Arrange,
 }
 
+fn times(a: i64, b: i64) -> Result<i64> {
+    a.checked_mul(b).ok_or_else(|| Error::runtime("The same row comes up more than a trillion times"))
+}
+
 impl Join {
     pub fn new(kind: JoinKind, residual: Option<Expr>, emit: Vec<Pick>) -> Self {
         Join { kind, residual, emit, matches: Default::default(), pending: vec![] }
@@ -410,7 +414,7 @@ impl Join {
                     }
                     for (l, wl) in a.delta.rows(dk) {
                         for (r, wr) in other.rows(k) {
-                            writer.pair(key, l, r, wl * wr, out)?;
+                            writer.pair(key, l, r, times(wl, wr)?, out)?;
                         }
                     }
                 }
@@ -421,7 +425,7 @@ impl Join {
                 *probed += a.state.row_count(k);
                 for (l, wl) in a.state.rows(k) {
                     for (r, wr) in b.delta.rows(dk) {
-                        writer.pair(key, l, r, wl * wr, out)?;
+                        writer.pair(key, l, r, times(wl, wr)?, out)?;
                     }
                 }
             }
@@ -622,23 +626,23 @@ struct Measure {
 #[derive(Clone, Default)]
 struct Totals {
     rows: i64,
-    measures: Vec<(i64, i128)>,
+    measures: Vec<(i64, Wide)>,
 }
 
 impl Totals {
-    fn plus(&self, d: &Totals) -> Result<Totals> {
+    fn plus(&self, d: &Totals) -> Totals {
         let mut out = self.clone();
         out.rows += d.rows;
-        out.measures.resize(d.measures.len().max(self.measures.len()), (0, 0));
+        out.measures.resize(d.measures.len().max(self.measures.len()), Default::default());
         for (a, b) in out.measures.iter_mut().zip(&d.measures) {
             a.0 += b.0;
-            a.1 = a.1.checked_add(b.1).ok_or_else(overflow)?;
+            a.1 = a.1.plus(b.1);
         }
-        Ok(out)
+        out
     }
 }
 
-/// Group key to totals, stored as flat words: rows, then count and sum per measure.
+/// Group key to totals, stored as flat words: rows, then count and sum (three words) per measure.
 #[derive(Default)]
 struct Groups {
     keys: KeyMap,
@@ -648,7 +652,7 @@ struct Groups {
 
 impl Groups {
     fn new(measures: usize) -> Self {
-        Groups { width: 1 + 3 * measures, ..Groups::default() }
+        Groups { width: 1 + 4 * measures, ..Groups::default() }
     }
 
     fn slot(&mut self, id: u32) -> &mut [u64] {
@@ -661,18 +665,23 @@ impl Groups {
 
     fn read(&self, id: u32) -> Totals {
         let words = &self.words[id as usize * self.width..][..self.width];
-        let sum = |c: &[u64; 3]| (u128::from(c[2]) << 64 | u128::from(c[1])) as i128;
         Totals {
             rows: words[0] as i64,
-            measures: words[1..].as_chunks::<3>().0.iter().map(|c| (c[0] as i64, sum(c))).collect(),
+            measures: words[1..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&[n, a, b, c]| (n as i64, Wide::from_words([a, b, c])))
+                .collect(),
         }
     }
 
     fn write(&mut self, id: u32, t: &Totals) {
         let slot = self.slot(id);
         slot[0] = t.rows as u64;
-        for (c, (count, sum)) in slot[1..].as_chunks_mut::<3>().0.iter_mut().zip(&t.measures) {
-            c.copy_from_slice(&[*count as u64, *sum as u128 as u64, (*sum as u128 >> 64) as u64]);
+        for (c, (count, sum)) in slot[1..].as_chunks_mut::<4>().0.iter_mut().zip(&t.measures) {
+            let [x, y, z] = sum.words();
+            *c = [*count as u64, x, y, z];
         }
     }
 
@@ -754,7 +763,7 @@ impl Aggregate {
         // 1. Collapse the input to one delta per group.
         let mut keys = KeyMap::default();
         let mut deltas: Vec<Totals> = Vec::new();
-        let empty = Totals { rows: 0, measures: vec![(0, 0); self.measures.len()] };
+        let empty = Totals { rows: 0, measures: vec![Default::default(); self.measures.len()] };
         if self.groups == 0 {
             // Without GROUP BY there is always exactly one output row, even over no input.
             keys.insert(&[]);
@@ -774,8 +783,7 @@ impl Aggregate {
                 if m.distinct.is_none() && !row.is_null(m.arg) {
                     total.0 += w;
                     if let Datum::Int(v) = row.get(m.arg) {
-                        let add = v.checked_mul(i128::from(w)).ok_or_else(overflow)?;
-                        total.1 = total.1.checked_add(add).ok_or_else(overflow)?;
+                        total.1 = total.1.plus(Wide::product(v, w));
                     }
                 }
             }
@@ -807,7 +815,7 @@ impl Aggregate {
                     let total = &mut deltas[id as usize].measures[m];
                     total.0 += sign;
                     if let Datum::Int(v) = row.get(self.groups) {
-                        total.1 = total.1.checked_add(v * i128::from(sign)).ok_or_else(overflow)?;
+                        total.1 = total.1.plus(Wide::product(v, sign));
                     }
                 }
             }
@@ -818,16 +826,16 @@ impl Aggregate {
             let key = keys.key(id as u32);
             let old = self.state.get(key);
             run.probed += usize::from(old.is_some());
-            let new = old.as_ref().unwrap_or(&empty).plus(&delta)?;
+            let new = old.as_ref().unwrap_or(&empty).plus(&delta);
             if !absorb && run.mode != Mode::Flush {
                 let had = self.emitted && (self.groups == 0 || old.is_some());
                 let start = out.len();
                 if had {
-                    self.write(key, old.as_ref().unwrap_or(&empty), false, run, out);
+                    self.write(key, old.as_ref().unwrap_or(&empty), false, run, out)?;
                     out.finish(-1);
                 }
                 if self.groups == 0 || new.rows > 0 {
-                    self.write(key, &new, true, run, out);
+                    self.write(key, &new, true, run, out)?;
                     out.finish(1);
                 }
                 out.drop_equal_pair(start);
@@ -839,14 +847,14 @@ impl Aggregate {
             let changed = |key: &[u8]| keys.find(key).is_some();
             for (key, new) in &self.pending {
                 if self.groups == 0 || new.rows > 0 {
-                    self.write(key, new, true, run, out);
+                    self.write(key, new, true, run, out)?;
                     out.finish(1);
                 }
             }
             for id in self.state.keys.ids() {
                 let key = self.state.keys.key(id);
                 if !changed(key) {
-                    self.write(key, &self.state.read(id), false, run, out);
+                    self.write(key, &self.state.read(id), false, run, out)?;
                     out.finish(1);
                 }
             }
@@ -855,7 +863,7 @@ impl Aggregate {
         Ok(())
     }
 
-    fn write(&self, key: &[u8], totals: &Totals, with_delta: bool, run: &mut Run, out: &mut Batch) {
+    fn write(&self, key: &[u8], totals: &Totals, with_delta: bool, run: &mut Run, out: &mut Batch) -> Result<()> {
         out.buffer().extend_from_slice(key);
         for spec in &self.specs {
             let Some(arg) = spec.arg else {
@@ -876,11 +884,12 @@ impl Aggregate {
             let value = match spec.func {
                 AggFunc::Count => Datum::Int(i128::from(count)),
                 _ if count == 0 => Datum::Null,
-                AggFunc::Avg => Datum::Double(to_double(sum, spec.scale) / count as f64),
-                _ => Datum::Int(sum),
+                AggFunc::Avg => Datum::Double(sum.to_double() / pow10(spec.scale) as f64 / count as f64),
+                _ => Datum::Int(sum.exact()?),
             };
             encode(&value, out.buffer());
         }
+        Ok(())
     }
 
     /// Smallest or largest value of a group, read from the old state merged with the pending delta.
@@ -936,7 +945,9 @@ impl Aggregate {
         let mut ends = Vec::new();
         let mut run = Run { inputs: &[], nodes: &[], mode: Mode::Live, first: false, probed: 0, ends: &mut ends };
         for id in self.state.keys.ids().take(limit) {
-            self.write(self.state.keys.key(id), &self.state.read(id), false, &mut run, &mut out);
+            // Committed totals went out as a row once, so they fit.
+            self.write(self.state.keys.key(id), &self.state.read(id), false, &mut run, &mut out)
+                .expect("this row was written before");
             out.finish(1);
         }
         out.iter().map(|(r, _)| r.to_vec()).collect()

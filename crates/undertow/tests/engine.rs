@@ -1,6 +1,6 @@
 //! End-to-end checks of single behaviours. The broad correctness argument is the differential campaign in `difftest`.
 
-use undertow::{Engine, Outcome};
+use undertow::{Datum, Engine, Outcome};
 
 fn db(setup: &str) -> Engine {
     let mut db = Engine::new();
@@ -153,5 +153,153 @@ fn state_is_empty_after_everything_is_deleted() {
         for node in &view.flow.nodes {
             assert_eq!(node.op.state_size().0, 0, "{} keeps rows", node.label);
         }
+    }
+}
+
+/// The view must equal its own query run from scratch.
+fn assert_fresh(db: &mut Engine, view: &str, query: &str) {
+    let live = db.view(view).unwrap().rows();
+    assert_eq!(live, db.query(query).unwrap(), "{view}");
+}
+
+#[test]
+fn a_view_cannot_be_replaced_by_a_query_that_reads_it() {
+    let mut db = db("CREATE TABLE t (id INT PRIMARY KEY, x INT);
+        INSERT INTO t VALUES (1, 1), (3, 3), (5, 5);
+        CREATE VIEW v AS SELECT * FROM t WHERE x > 2");
+    let e = db.execute("CREATE OR REPLACE VIEW v AS SELECT * FROM v WHERE x < 6").unwrap_err();
+    assert!(e.message.contains("reads it"), "{e}");
+    db.execute("INSERT INTO t VALUES (11, 3)").unwrap();
+    assert_eq!(db.view("v").unwrap().len(), 3);
+}
+
+#[test]
+fn outer_columns_do_not_leak_into_inner_subqueries() {
+    let mut db = db("CREATE TABLE a (x INT); CREATE TABLE b (y INT); CREATE TABLE c (z INT)");
+    for inner in ["SELECT z FROM c", "SELECT max(z) FROM c"] {
+        let e =
+            db.execute(&format!("SELECT * FROM a WHERE EXISTS (SELECT 1 FROM b WHERE a.x IN ({inner}))")).unwrap_err();
+        assert!(e.message.contains("subquery inside a subquery"), "{e}");
+    }
+}
+
+#[test]
+fn too_many_copies_of_a_row_are_an_error_and_not_a_wrong_count() {
+    let mut db = db("CREATE TABLE q (x INT); INSERT INTO q VALUES (1),(1),(1),(1),(1),(1),(1),(1),(1),(1)");
+    let count = |n: usize| {
+        let from: Vec<String> = (0..n).map(|i| format!("q a{i}")).collect();
+        format!("SELECT count(*) FROM {}", from.join(", "))
+    };
+    assert_eq!(db.query(&count(11)).unwrap(), vec![vec![Datum::Int(100_000_000_000)]]);
+    for n in [13, 19, 20] {
+        assert!(db.query(&count(n)).unwrap_err().message.contains("trillion"), "{n}");
+    }
+}
+
+#[test]
+fn sums_depend_on_the_total_and_not_on_the_way_there() {
+    let big = format!("9{}", "0".repeat(37));
+    let mut db =
+        db("CREATE TABLE d (id INT PRIMARY KEY, a DECIMAL(38,0)); CREATE VIEW s AS SELECT sum(a), avg(a) FROM d");
+    db.execute(&format!("INSERT INTO d VALUES (1, {big})")).unwrap();
+    db.execute("UPDATE d SET a = -a").unwrap();
+    db.execute(&format!("INSERT INTO d VALUES (2, {big}), (3, {big})")).unwrap();
+    assert_fresh(&mut db, "s", "SELECT sum(a), avg(a) FROM d");
+    // Two of them do not fit any more: the statement fails and nothing changes.
+    let before = db.view("s").unwrap().rows();
+    assert!(db.execute(&format!("INSERT INTO d VALUES (4, {big})")).unwrap_err().message.contains("38 digits"));
+    assert_eq!(db.view("s").unwrap().rows(), before);
+    assert_eq!(db.table("d").unwrap().len(), 3);
+}
+
+#[test]
+fn rows_that_grow_too_long_are_refused_before_anything_is_stored() {
+    let parts = vec!["s"; 70].join(" || ");
+    let mut db =
+        db(&format!("CREATE TABLE t (id INT PRIMARY KEY, s TEXT); CREATE VIEW v AS SELECT id, {parts} AS big FROM t"));
+    let e = db.execute(&format!("INSERT INTO t VALUES (1, '{}')", "x".repeat(250_000))).unwrap_err();
+    assert!(e.message.contains("1 MB"), "{e}");
+    db.execute("INSERT INTO t VALUES (2, 'ok')").unwrap();
+    assert_eq!((db.table("t").unwrap().len(), db.view("v").unwrap().len()), (1, 1));
+}
+
+#[test]
+fn values_that_do_not_fit_their_type_are_refused() {
+    let mut db = db("CREATE TABLE t (id INT PRIMARY KEY, x INT)");
+    assert_eq!(db.query("SELECT CAST(CAST('0.9' AS DECIMAL(38,38)) AS INT)").unwrap(), vec![vec![Datum::Int(1)]]);
+    for (sql, part) in [
+        ("SELECT CAST(123.45 AS DECIMAL(3,2))", "does not fit DECIMAL(3,2)"),
+        ("SELECT CAST(99999999999999999999 AS INT)", "does not fit INT"),
+        ("SELECT DATE '9999-12-31' + 400", "outside the years"),
+        ("INSERT INTO t (id, id) VALUES (50, 51)", "listed twice"),
+        ("CREATE VIEW dd (x, x) AS SELECT id, x FROM t", "listed twice"),
+    ] {
+        let e = db.execute(sql).unwrap_err();
+        assert!(e.message.contains(part), "{sql}: {e}");
+    }
+}
+
+#[test]
+fn substr_counts_from_the_end_for_negative_starts() {
+    let mut db = db("CREATE TABLE t (x INT)");
+    for (args, want) in
+        [("-3", "llo"), ("-3, 2", "ll"), ("-10, 7", "he"), ("-6, 3", "he"), ("0, 2", "h"), ("2, 2", "el")]
+    {
+        assert_eq!(
+            db.query(&format!("SELECT substr('hello', {args})")).unwrap(),
+            vec![vec![Datum::text(want).into_owned()]]
+        );
+    }
+}
+
+#[test]
+fn a_refused_statement_leaves_the_transaction_open_and_a_failed_write_ends_it() {
+    let mut db = db("CREATE TABLE t (id INT PRIMARY KEY)");
+    db.execute("BEGIN; INSERT INTO t VALUES (1)").unwrap();
+    assert!(db.execute("SELECT * FROM t").is_err());
+    assert!(db.execute("SELEC").is_err());
+    db.execute("INSERT INTO t VALUES (2); COMMIT").unwrap();
+    assert_eq!(db.table("t").unwrap().len(), 2);
+    db.execute("BEGIN; INSERT INTO t VALUES (3)").unwrap();
+    let e = db.execute("INSERT INTO t VALUES (1)").unwrap_err();
+    assert!(e.to_string().contains("rolled back"), "{e}");
+    assert_eq!(db.table("t").unwrap().len(), 2);
+}
+
+/// Crosses load chunks, storage pages and several table growths, which the small random cases never reach.
+#[test]
+fn large_tables_match_a_fresh_evaluation() {
+    let mut db = db(
+        "CREATE TABLE a (id INT PRIMARY KEY, g INT, v DECIMAL(12,2)); CREATE TABLE b (id INT PRIMARY KEY, a INT, w INT)",
+    );
+    let fill = |db: &mut Engine, from: usize, to: usize| {
+        for start in (from..to).step_by(10_000) {
+            let rows = |f: &dyn Fn(usize) -> String| (start..start + 10_000).map(f).collect::<Vec<_>>().join(", ");
+            db.execute(&format!("INSERT INTO a VALUES {}", rows(&|i| format!("({i}, {}, {}.25)", i % 5003, i % 971))))
+                .unwrap();
+            db.execute(&format!(
+                "INSERT INTO b VALUES {}",
+                rows(&|i| format!("({i}, {}, {})", i * 7 % 90_000, i % 13))
+            ))
+            .unwrap();
+        }
+    };
+    let views = [
+        ("grouped", "SELECT g, sum(v), min(v), max(w), count(*) FROM a JOIN b ON b.a = a.id GROUP BY g ORDER BY g"),
+        ("unmatched", "SELECT a.id, b.id FROM a LEFT JOIN b ON b.a = a.id WHERE a.g < 40 ORDER BY 1, 2"),
+        ("top", "SELECT id, v FROM a ORDER BY v DESC, id LIMIT 20"),
+    ];
+    // One view is there from the start, the others load 70,000 rows at once.
+    db.execute(&format!("CREATE VIEW {} AS {}", views[0].0, views[0].1)).unwrap();
+    fill(&mut db, 0, 70_000);
+    for (name, query) in &views[1..] {
+        db.execute(&format!("CREATE VIEW {name} AS {query}")).unwrap();
+    }
+    fill(&mut db, 70_000, 90_000);
+    db.execute("DELETE FROM b WHERE w = 5; UPDATE a SET v = v + 1 WHERE g < 900; DELETE FROM a WHERE id < 30000")
+        .unwrap();
+    db.execute("BEGIN; UPDATE a SET id = id + 1000000 WHERE g = 7; DELETE FROM b WHERE id > 60000; COMMIT").unwrap();
+    for (name, query) in views {
+        assert_fresh(&mut db, name, query);
     }
 }

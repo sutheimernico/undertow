@@ -265,29 +265,38 @@ pub const MAX_ROW: usize = (1 << 24) - 1;
 #[derive(Default)]
 struct Arena {
     pages: Vec<Vec<u8>>,
-    /// Free blocks by size class (multiples of 4 bytes).
+    /// Free blocks by size class, see `class_of`.
     free: Vec<Vec<u64>>,
 }
 
 impl Arena {
-    /// Blocks beyond this class are not reused; rows that long are rare.
-    const CLASSES: usize = 1024;
+    /// Classes below this one are multiples of 4 bytes, the ones above are powers of two.
+    const FINE: usize = 1024;
     const BITS: u32 = 18;
     const PAGE: usize = 1 << Self::BITS;
+
+    /// Size class of a block and the bytes it takes.
+    fn class_of(len: usize) -> (usize, usize) {
+        let words = len.div_ceil(4);
+        if words < Self::FINE {
+            return (words, words * 4);
+        }
+        let size = len.next_power_of_two();
+        (Self::FINE + size.trailing_zeros() as usize, size)
+    }
 
     fn alloc(&mut self, bytes: &[u8]) -> Loc {
         assert!(bytes.len() <= MAX_ROW, "row length is checked when rows are built");
         if bytes.is_empty() {
             return Loc(0);
         }
-        let class = bytes.len().div_ceil(4);
+        let (class, need) = Self::class_of(bytes.len());
         let len = (bytes.len() as u64) << 40;
         if let Some(offset) = self.free.get_mut(class).and_then(Vec::pop) {
             let at = offset as usize & (Self::PAGE - 1);
             self.pages[offset as usize >> Self::BITS][at..at + bytes.len()].copy_from_slice(bytes);
             return Loc(len | offset);
         }
-        let need = class * 4;
         if self.pages.last().is_none_or(|p| p.len() + need > Self::PAGE) {
             // The first page starts small, for the many operators that keep only a few rows.
             self.pages.push(if self.pages.is_empty() { Vec::new() } else { Vec::with_capacity(need.max(Self::PAGE)) });
@@ -311,8 +320,8 @@ impl Arena {
     }
 
     fn release(&mut self, loc: Loc) {
-        let class = ((loc.0 >> 40) as usize).div_ceil(4);
-        if class == 0 || class >= Self::CLASSES {
+        let (class, _) = Self::class_of((loc.0 >> 40) as usize);
+        if class == 0 {
             return;
         }
         if self.free.len() <= class {

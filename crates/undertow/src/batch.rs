@@ -1,12 +1,19 @@
 //! A Z-set as a flat list of rows with weights: +1 inserts a row, -1 removes it.
 
+use crate::error::{Error, Result};
 use crate::store::{HashIndex, hash};
+
+/// More copies of one row than this are refused. Keeps sums of weights far away from the limits of i64.
+const MAX_WEIGHT: i64 = 1 << 40;
+/// Longest row an operator may build. Keys can be a few times as long and must still fit into the arena.
+const MAX_LENGTH: usize = 1 << 20;
 
 #[derive(Clone, Default)]
 pub struct Batch {
     data: Vec<u8>,
     ends: Vec<usize>,
     weights: Vec<i64>,
+    longest: usize,
 }
 
 impl Batch {
@@ -21,8 +28,20 @@ impl Batch {
     }
 
     pub fn finish(&mut self, weight: i64) {
+        self.longest = self.longest.max(self.data.len() - self.ends.last().copied().unwrap_or(0));
         self.ends.push(self.data.len());
         self.weights.push(weight);
+    }
+
+    /// Has to run before the rows go into operator state, because a commit can no longer fail.
+    pub fn check(&self) -> Result<()> {
+        if self.longest > MAX_LENGTH {
+            return Err(Error::runtime("A calculated row is longer than 1 MB"));
+        }
+        if self.weights.iter().any(|w| w.unsigned_abs() > MAX_WEIGHT as u64) {
+            return Err(Error::runtime("The same row comes up more than a trillion times"));
+        }
+        Ok(())
     }
 
     fn cancel(&mut self) {
@@ -67,6 +86,7 @@ impl Batch {
         self.data.clear();
         self.ends.clear();
         self.weights.clear();
+        self.longest = 0;
     }
 
     /// Merges equal rows and drops those that cancel out. Insert-only batches are left alone.
@@ -83,7 +103,7 @@ impl Batch {
                 first.insert(h, i as u32);
                 i as u32
             });
-            totals[target as usize] += self.weights[i];
+            totals[target as usize] = totals[target as usize].saturating_add(self.weights[i]);
         }
         let mut out = Batch::default();
         for (i, w) in totals.into_iter().enumerate() {

@@ -220,6 +220,19 @@ impl Table {
     }
 }
 
+/// Statements after which a transaction cannot simply go on if they fail.
+fn is_write(statement: &Statement) -> bool {
+    matches!(
+        statement,
+        Statement::Insert { .. } | Statement::Update { .. } | Statement::Delete { .. } | Statement::Commit
+    )
+}
+
+fn twice(columns: &[ast::Ident]) -> Result<()> {
+    let repeated = columns.iter().enumerate().find(|(i, c)| columns[..*i].iter().any(|d| d.name == c.name));
+    repeated.map_or(Ok(()), |(_, c)| Err(Error::bind(format!("Column `{}` is listed twice", c.name), c.span)))
+}
+
 impl View {
     pub fn len(&self) -> usize {
         self.rows as usize
@@ -364,7 +377,8 @@ impl Engine {
 
     // --- statements ---
 
-    /// Runs a script. Stops at the first error; an error inside a transaction rolls the transaction back.
+    /// Runs a script. Stops at the first error; a write that fails inside a transaction rolls all of it
+    /// back and ends it. Statements that are refused (syntax errors, SELECT) leave an open transaction as it is.
     pub fn execute(&mut self, sql: &str) -> Result<Vec<Outcome>> {
         let statements = parser::parse(sql)?;
         let mut out = Vec::new();
@@ -372,7 +386,14 @@ impl Engine {
             match self.run(&statement, &sql[span.start..span.end]) {
                 Ok(outcome) => out.push(outcome),
                 Err(mut e) => {
-                    self.rollback();
+                    if self.in_transaction && is_write(&statement) {
+                        self.rollback();
+                        if e.hint.is_none() {
+                            e = e.hint("The transaction was rolled back.");
+                        }
+                    } else if !self.in_transaction {
+                        self.rollback();
+                    }
                     e.span.get_or_insert(span);
                     return Err(e);
                 }
@@ -408,15 +429,7 @@ impl Engine {
     }
 
     fn run(&mut self, statement: &Statement, sql: &str) -> Result<Outcome> {
-        let transactional = matches!(
-            statement,
-            Statement::Insert { .. }
-                | Statement::Update { .. }
-                | Statement::Delete { .. }
-                | Statement::Begin
-                | Statement::Commit
-                | Statement::Rollback
-        );
+        let transactional = is_write(statement) || matches!(statement, Statement::Begin | Statement::Rollback);
         if self.in_transaction && !transactional {
             // Views show the committed state, tables the open one; mixing them would be misleading.
             return Err(Error::runtime("Only INSERT, UPDATE and DELETE are allowed inside a transaction")
@@ -434,7 +447,12 @@ impl Engine {
                     self.check_unused(id, name)?;
                 }
                 let mut view = self.build_view(name.name.clone(), sql.to_string(), query)?;
+                if old.is_some_and(|id| view.flow.relations.contains(&id)) {
+                    let message = format!("`{}` cannot be replaced by a query that reads it", name.name);
+                    return Err(Error::bind(message, name.span).hint("Use another name for the new view."));
+                }
                 if !columns.is_empty() {
+                    twice(columns)?;
                     if columns.len() != view.query.visible {
                         let message = format!("{} column names for {} columns", columns.len(), view.query.visible);
                         return Err(Error::bind(message, name.span));
@@ -560,6 +578,7 @@ impl Engine {
         } else {
             columns.iter().map(|c| column_index(table, c)).collect::<Result<_>>()?
         };
+        twice(columns)?;
         let mut binder = Binder::new(self);
         let mut inserts = Vec::new();
         for row in rows {

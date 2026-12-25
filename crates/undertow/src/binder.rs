@@ -501,6 +501,11 @@ impl<'c> Binder<'c> {
             let (right, conjuncts) = self.bind_where(right, select.filter.as_ref(), &mut ctx)?;
             let mut on = Vec::new();
             if let Some((value, span)) = value {
+                let mut columns = Vec::new();
+                value.columns(&mut columns);
+                if columns.iter().any(|i| *i >= OUTER) {
+                    return Err(nested_outer(span));
+                }
                 let item = match select.items.as_slice() {
                     [SelectItem::Expr { expr, .. }] => self.bind_expr(expr, &mut ctx)?,
                     [SelectItem::Star { .. }] if right.width() == 1 => right.column(0),
@@ -527,6 +532,11 @@ impl<'c> Binder<'c> {
         let right = self.bind_closed(query)?;
         let mut on = Vec::new();
         if let Some((value, span)) = value {
+            let mut columns = Vec::new();
+            value.columns(&mut columns);
+            if columns.iter().any(|i| *i >= OUTER) {
+                return Err(nested_outer(span));
+            }
             if right.width() != 1 {
                 return Err(Error::bind("The subquery after IN must return one column", query.span));
             }
@@ -1173,6 +1183,10 @@ fn attach_scalars(mut plan: Plan, scalars: Vec<Plan>) -> Plan {
     plan
 }
 
+fn nested_outer(span: Span) -> Error {
+    Error::bind("A subquery inside a subquery can only use columns of the query right around it", span)
+}
+
 /// Partition, order and the numbered calls that share them.
 type WindowNode = (Vec<Expr>, Vec<SortKey>, Vec<(usize, WindowCall)>);
 
@@ -1245,8 +1259,11 @@ fn bind_number(n: &str, span: Span) -> Result<Expr> {
     let digits = n.bytes().filter(u8::is_ascii_digit).count();
     match value {
         Some(v) if digits <= 38 => {
-            let ty =
-                if n.contains('.') { Type::Decimal { precision: digits as u8, scale: scale as u8 } } else { Type::Int };
+            let ty = if n.contains('.') || i64::try_from(v).is_err() {
+                Type::Decimal { precision: digits as u8, scale: scale as u8 }
+            } else {
+                Type::Int
+            };
             Ok(Expr::literal(Datum::Int(v), ty))
         }
         _ => Err(Error::bind("This number has more than 38 digits", span)),
