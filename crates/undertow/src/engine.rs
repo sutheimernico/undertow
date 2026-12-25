@@ -269,7 +269,8 @@ impl Engine {
             in_transaction: false,
             changed: vec![],
             table_deltas: BTreeMap::new(),
-            ticks: 0, search_nanos: 0,
+            ticks: 0,
+            search_nanos: 0,
         }
     }
 
