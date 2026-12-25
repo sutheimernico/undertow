@@ -68,6 +68,9 @@ test('an action shows the row it changed, in the table it changed', async ({ pag
   await page.getByRole('button', { name: 'Kunden umziehen lassen' }).click();
   await expect(page.getByRole('tab', { name: 'kunden', selected: true })).toBeVisible();
   await expect(source(page).locator('tbody tr').first().locator('[data-changed]')).toHaveCount(1);
+  // More rows than the engine sends along: the first ones still come into view.
+  await page.getByRole('button', { name: 'Top 10 Kunden' }).click();
+  await expect(source(page).locator('tbody tr').first().locator('td').nth(3)).toHaveText(/.+storniert$/);
 });
 
 test('editing a cell moves the matching sum by exactly that amount', async ({ page }) => {
