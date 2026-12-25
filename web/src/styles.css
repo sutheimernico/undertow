@@ -202,7 +202,7 @@ h2 small { font-size: 14px; font-weight: 400; color: var(--ink-soft); margin-lef
 .key svg { width: 13px; height: 13px; fill: var(--sheet); stroke: var(--ink); stroke-width: 1.6; }
 .key-depth { width: 34px; height: 10px; background: linear-gradient(90deg, #dcebee 33%, #b3d3de 33% 66%, #8fbfd0 66%); }
 .chart-note { position: absolute; left: 16px; bottom: 12px; font-size: 15px; }
-.chart-note.stale { background: var(--sheet); border: 1px solid var(--warn); color: var(--warn); padding: 5px 12px; border-radius: 4px; }
+.chart-name .stale { color: var(--warn); font-weight: 600; }
 .chart-note.busy { background: var(--ink); color: #fff; padding: 6px 12px; border-radius: 4px; animation: fade 150ms; }
 
 /* --- inspector --- */
@@ -281,7 +281,8 @@ h2 small { font-size: 14px; font-weight: 400; color: var(--ink-soft); margin-lef
 /* --- narrower --- */
 @media (max-width: 1340px) {
   .dataset span { font-size: 13px; white-space: normal; line-height: 1.15; max-width: 82px; }
-  .scenarios button { padding: 0 7px; }
+  .scenarios button { padding: 0 6px; }
+  .scenarios [aria-current]::after { inset-inline: 6px; }
 }
 @media (max-width: 1099px), (max-height: 699px) {
   .header { flex-wrap: wrap; gap: 4px 12px; padding: 4px 16px; }
@@ -308,7 +309,6 @@ h2 small { font-size: 14px; font-weight: 400; color: var(--ink-soft); margin-lef
   .editor-text { min-height: 220px; }
   .pane, .inspector { height: 400px; }
   .water { flex: none; }
-  .chart { height: 400px; }
   .answer { display: block; grid-column: 1 / -1; padding-top: 6px; font-weight: 500; color: var(--signal-ink); }
   .result .grid :is(th, td) { padding-inline: 6px; }
   .result .cards :is(th, td) { padding-inline: 3px; font-size: 14px; }
@@ -349,6 +349,12 @@ h2 small { font-size: 14px; font-weight: 400; color: var(--ink-soft); margin-lef
   :is(.result, .inspector) .cards tr > td::before { content: attr(data-label); color: var(--ink-soft); text-align: left; }
   .inspector .cards tr > td.sign { position: absolute; left: 16px; top: 6px; width: auto; }
   .result .cards tr { padding-left: 16px; }
+  .result .cards :is(th, td) { font-size: inherit; }
+  /* The next card shows through the fade, so that the list does not look finished. */
+  .shores .result:has(.cards) { max-height: 470px; }
+  .result .grid-scroll:has(.cards) { padding-bottom: 36px; mask-image: linear-gradient(#000 calc(100% - 48px), transparent); }
+  .inspector .total { width: 100%; margin: 0; order: 1; }
+  .inspector .detail { order: 2; }
   :is(.result, .inspector) .cards tr > td:is(:first-child, :last-child) { padding-inline: 0; }
   .cards s { display: inline; margin-left: auto; }
   .grid s { margin-right: 0; }

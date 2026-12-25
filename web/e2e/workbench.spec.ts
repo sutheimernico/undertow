@@ -339,3 +339,26 @@ for (const width of [1440, 1280, 820, 390]) {
     }
   });
 }
+
+test('the chart fits its frame at every width, also right after a change of direction', async ({ page }) => {
+  await open(page);
+  for (const name of ['Umsatz je Region', 'Laufende Summe je Monat']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await touched(page).waitFor();
+    for (const width of [1440, 1260, 1200, 1101, 1090, 900, 840, 830, 820, 810, 800, 720, 390, 830, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const frame = document.querySelector('.chart')?.getBoundingClientRect() as DOMRect;
+              const water = document.querySelector('.water')?.getBoundingClientRect() as DOMRect;
+              const paper = document.querySelector('.paper')?.getBoundingClientRect() as DOMRect;
+              return paper.height <= frame.height + 1 && frame.height <= water.height + 1;
+            }),
+          { message: `${name} at ${width} px`, timeout: 2000 },
+        )
+        .toBe(true);
+    }
+  }
+});

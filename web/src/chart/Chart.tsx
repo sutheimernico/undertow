@@ -10,10 +10,11 @@ import { play, timing } from './wave';
 /** How long a change travels from table to result. Slower than the engine by a factor of a thousand, on purpose. */
 export const WAVE_MS = { manual: 850, slow: 850, fast: 140, max: 0 } as const;
 
-/** Below this width the flow runs downwards, */
+/** Below this width the flow always runs downwards. */
 const NARROW = 700;
-/** and up to this one if it would not fit sideways. Wider charts have a fixed height and scroll instead. */
-const MIDDLE = 900;
+/** Same condition as in styles.css: the page scrolls and its parts stand below each other, so the chart may be as tall as it likes. */
+const STACKED = '(max-width: 1099px), (max-height: 699px)';
+const STACKED_HEIGHT = 400;
 const PADDING = 14;
 /** Room for the heading, which would otherwise cover the first table of a downward flow. */
 const HEADING = 34;
@@ -73,7 +74,7 @@ export function Chart({ state }: { state: State }) {
   const frame = useRef<HTMLDivElement>(null);
   const depth = useRef<HTMLCanvasElement>(null);
   const motion = useRef<HTMLCanvasElement>(null);
-  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [size, setSize] = useState({ width: 0, height: 0, stacked: false });
   const { items, wave, pace, phase } = state;
 
   useLayoutEffect(() => {
@@ -81,20 +82,21 @@ export function Chart({ state }: { state: State }) {
     if (!element) return;
     const observer = new ResizeObserver(([entry]) => {
       const box = entry?.contentRect;
-      if (box) setSize({ width: Math.round(box.width), height: Math.round(box.height) });
+      if (box) setSize({ width: Math.round(box.width), height: Math.round(box.height), stacked: matchMedia(STACKED).matches });
     });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
 
   const vertical = useMemo(
-    () => size.width < NARROW || (size.width < MIDDLE && smallest(items, false)[0] + PADDING * 2 > size.width),
-    [items, size.width],
+    () => size.stacked && (size.width < NARROW || smallest(items, false)[0] + PADDING * 2 > size.width),
+    [items, size.width, size.stacked],
   );
   const [least, tall] = useMemo(() => smallest(items, vertical).map((n) => n + PADDING * 2) as [number, number], [items, vertical]);
-  // The downward chart is as long as it needs to be, the sideways one fills its frame.
+  // On a scrolling page the chart sets its own height, otherwise it fills its frame. Never use the measured height for
+  // the former: after a change of direction it is still that of the other one.
   const heading = vertical ? HEADING : HEADING_SIDEWAYS;
-  const needed = vertical ? tall + HEADING : null;
+  const needed = vertical ? tall + HEADING : size.stacked ? STACKED_HEIGHT : null;
   const chart = useMemo(() => {
     const width = Math.max(size.width, least);
     const height = needed ?? Math.max(size.height, tall);
@@ -166,14 +168,13 @@ export function Chart({ state }: { state: State }) {
       </div>
       {items.length > 0 && (
         <h2 className="chart-name">
-          Wake <small>Der Weg der letzten Änderung</small>
+          Wake {state.error && state.view ? <small className="stale">{`Zeigt noch ${state.view}`}</small> : <small>Der Weg der letzten Änderung</small>}
           <Info label="Wake">
             Orange ist die letzte Änderung, die Zahl daneben sagt, wie viele Zeilen dieser Schritt dafür angefasst hat. Kursiv steht, wie viele Zeilen er sich merkt. Je mehr das sind, desto tiefer ist dort das Wasser.
           </Info>
         </h2>
       )}
       {phase === 'loading' && <p className="chart-note">Rechnet alles einmal durch …</p>}
-      {state.error && state.view && <p className="chart-note stale">{`Zeigt noch ${state.view}`}</p>}
       {state.busy && <p className="chart-note busy" role="status">{`${state.busy} …`}</p>}
     </div>
   );
