@@ -79,7 +79,7 @@ test('editing a cell moves the matching sum by exactly that amount', async ({ pa
     await undertow.openTable('positionen');
     return rows;
   });
-  const lines = await source(page).locator('tbody tr').evaluateAll((rows) => rows.map((r) => [...r.children].map((c) => c.textContent ?? '')));
+  const lines = await source(page).locator('tbody tr').evaluateAll((rows) => rows.map((r) => [...r.children].map((c) => c.lastElementChild?.lastChild?.textContent ?? c.textContent ?? '')));
   // Lines of cancelled orders do not count in this view.
   const at = lines.findIndex((l) => orders.some((o) => o[0] === l[1] && o[3] !== 'storniert'));
   const line = lines[at] ?? [];
@@ -88,7 +88,8 @@ test('editing a cell moves the matching sum by exactly that amount', async ({ pa
   await cell.getByRole('button').click();
   await cell.getByRole('textbox').fill(String(number(line[3] ?? '') + 100));
   await page.keyboard.press('Enter');
-  await expect(cell).toHaveText(String(number(line[3] ?? '') + 100));
+  await expect(cell.locator('s')).toHaveText(line[3] ?? '');
+  await expect(cell).toHaveText(`${line[3]}${number(line[3] ?? '') + 100}`);
   await expect(cell).toHaveAttribute('data-changed', 'true');
   await page.waitForTimeout(1000);
   expect((await sums(page)) - before).toBeCloseTo(100 * number(line[4] ?? ''), 1);

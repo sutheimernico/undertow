@@ -20,7 +20,16 @@ art for the idea; no code is taken from it.
 - Workbench: live dataflow graph, operator inspection, cell editing, scenarios, positioned SQL errors.
 
 ## 3 Status
-STATUS_TODO
+2026-12-25, branch `feat/v1`, nothing pushed.
+
+Works: the SQL engine (native and WASM), the difftest against DuckDB, the workbench with six scenarios, benchmark and
+campaign scripts. Independent code review (15 findings, 13 fixed, 2 listed as limits in the README) and design review
+(verdict at the time "not passed yet", 3.4 of 5; its findings are worked in, a second review has not happened).
+
+Open, in this order:
+1. Differential campaign on the engine after the review fixes. The 8,000 cases in `results/campaign.txt` ran before them.
+2. All 13 planted bugs on the final engine: `scripts/mutation-check.sh`.
+3. Benchmarks up to 1 million rows, then 10 million if memory allows. No claim about 10 million rows until then.
 
 ## 4 Decisions
 | Date | Decision | Why |
