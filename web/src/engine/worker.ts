@@ -14,7 +14,7 @@ export interface Reply {
   memory: number;
 }
 
-const engine: Promise<Engine> = fetch('/undertow.wasm').then(async (response) => {
+const engine: Promise<Engine> = fetch(`${import.meta.env.BASE_URL}undertow.wasm`).then(async (response) => {
   if (!response.ok) throw new Error(`undertow.wasm: HTTP ${response.status}`);
   return instantiate(await response.arrayBuffer());
 });

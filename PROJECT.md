@@ -49,9 +49,7 @@ Open, in this order:
 | 2026-12-25 | d3-contour for the depth lines, everything else on the chart by hand | Marching squares is solved; the layout is the interesting part |
 
 ## 5 Needs Nico
-- Public release (remote, visibility). Nothing is pushed.
 - Report the DuckDB bug upstream? `docs/findings/duckdb_max_over_join.py` reproduces it in a few lines.
-- Entry in `~/private/AUTOPILOT.md` (this run was not allowed to edit it).
 
 ## Signature names
 

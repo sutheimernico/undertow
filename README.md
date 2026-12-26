@@ -4,6 +4,8 @@
 sums and rankings instead of running the query again. The same Rust engine runs natively and, as WebAssembly,
 in the browser workbench.
 
+**[Try it in the browser](https://sutheimernico.github.io/undertow/)** (German interface, generated data, nothing to install)
+
 ![The workbench: the best customer cancels every order, and the change travels to the top ten](docs/images/workbench.png)
 
 More pictures: [an operator opened](docs/images/inspector.png), [the case undertow loses](docs/images/loses.png),
@@ -161,4 +163,4 @@ scripts/bench-table.py results/bench-1000000.json # prints the tables above
 `crates/undertow` engine without dependencies · `crates/undertow-wasm` browser interface · `crates/difftest` campaign
 against DuckDB · `crates/bench` benchmarks · `web` workbench · `results` everything measured · `scripts/gate.sh` all checks
 
-MIT licence.
+MIT licence. The fonts in the workbench are under the SIL Open Font License (`web/public/font-licenses.txt`).
