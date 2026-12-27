@@ -152,9 +152,13 @@ scripts/bench-table.py results/bench-1000000.json # prints the tables above
 - `ROWS k PRECEDING` costs O(n·k) for every partition that changes.
 - UPDATE and DELETE find their rows by primary key; any other condition scans the table. The workbench names that search
   time separately, and its row counts leave it out.
-- An expression that overflows stops the statement, and whether a row reaches that expression can depend on the plan.
+- INT and DECIMAL expressions are calculated with 128 bits, and only an overflow of those stops the statement. For the
+  largest BIGINT, DuckDB refuses `x + 1`, Undertow returns the exact result. Whether a row reaches an expression can depend
+  on the plan.
   Unlike DuckDB, views that nobody reads are kept up to date too, so they can also refuse a change.
 - Rows are limited to 1 MB.
+- Known crashes, to be fixed in the next version: casting a DECIMAL near the 128-bit limit, a join whose result does not fit
+  into memory, and a join with many conditions on texts of about 1 MB. In the browser the tab has to be reloaded.
 - Division by zero is NULL, as in DuckDB.
 - One thread, one process, everything in memory.
 
